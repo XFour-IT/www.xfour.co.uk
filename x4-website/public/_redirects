@@ -4,3 +4,10 @@
 # implementation page. Old links and search results keep working.
 /dynamics-365-automation-integration       /dynamics-365/automation-and-integration 301
 /dynamics-365-automation-integration.html  /dynamics-365/automation-and-integration 301
+
+# The Slay app, version 1.4 and older, opens these two addresses from
+# Settings. They never existed on this site, so they 404. The policies live on
+# the labs site; version 1.5 links there directly, but older installs keep the
+# old links. Do not remove these while 1.4 or older is still in use.
+/slay/privacy     https://labs.xfour.co.uk/legal/slay/privacy/ 301
+/slay/terms.html  https://labs.xfour.co.uk/legal/slay/terms/   301
