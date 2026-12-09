@@ -454,10 +454,13 @@ Once configured, the acceptance test from the plan is:
 4. The follow-up task exists against each lead with the right due date.
 5. The analytics event fires once per submit with the right `journey`.
 
-Worker logs are in the Cloudflare dashboard (observability is on). Useful lines:
-`enquiry_lead_created`, `enquiry_dataverse_failed`, `enquiry_lead_created_on_retry`,
-`enquiry_turnstile_rejected`, `enquiry_honeypot_tripped`, `enquiry_not_configured`,
-`enquiry_alert_failed`.
+Workers Logs are off (`observability.enabled = false`, XFO-1813, rule XFO-2061):
+Cloudflare keeps the IP address, place and user agent of every request, and
+the enquiry log lines sit next to form data, so the console lines
+(`enquiry_lead_created`, `enquiry_dataverse_failed`, and the rest) are no longer
+kept. To find a lost enquiry, look in the `ENQUIRY_RETRY_KV` namespace: a
+submission whose Lead was not created stays there until a retry creates it.
+A failed create also posts to `ALERT_WEBHOOK_URL` when that secret is set.
 
 ---
 
@@ -484,8 +487,8 @@ up yet — same reasoning as the endpoint's own 503.
 
 ### Alerting on a stuck enquiry
 
-`enquiry_dataverse_failed` was always logged; it is easy to miss in the
-Cloudflare dashboard, which is the thing XFO-72 exists to fix. Set the
+`enquiry_dataverse_failed` is only a console line, and Workers Logs are off, so
+nothing keeps it; the alert is how a person hears about a failed create. Set the
 `ALERT_WEBHOOK_URL` secret to a Slack or Microsoft Teams incoming webhook URL
 (either is free and already in use at XFour) and the Worker posts
 `{ "text": "enquiry_dataverse_failed: ..." }` to it on every failed create,
@@ -497,8 +500,8 @@ npx wrangler secret put ALERT_WEBHOOK_URL
 ```
 
 It is a secret, not a `vars` entry, because anyone holding the URL can post to
-that channel. Leaving it unset is safe — the Worker only logs, exactly as
-before — so the retry and the KV write-ahead work whether or not this is set
+that channel. Leaving it unset is safe — the Worker only writes the console line
+(not kept, see above) — so the retry and the KV write-ahead work whether or not this is set
 up; this one step is the only thing standing between "a customer tells us" and
 "we already knew".
 

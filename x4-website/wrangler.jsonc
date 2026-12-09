@@ -18,6 +18,19 @@
 	 */
 	"workers_dev": false,
 	"preview_urls": false,
+	// The one address of this Worker. `custom_domain` makes Cloudflare serve the
+	// hostname from the Worker and keep its DNS record, so there is no route
+	// pattern to match by hand. `env.preview` writes `"routes": []` below: an
+	// environment does not inherit routes it writes itself, and without the empty
+	// list the preview deploy would take this address (XFO-1813).
+	"routes": [{ "pattern": "www.xfour.co.uk", "custom_domain": true }],
+	// Names of the secrets this Worker needs (XFO-1984). Wrangler refuses
+	// `wrangler deploy` when one is not set, and `npm run worker:verify` reads
+	// them back. Names only, never a value. They are set with `wrangler secret
+	// put` and never written to this file. `secrets` is not inherited by an
+	// environment. The optional ALERT_WEBHOOK_URL is not listed: a Worker
+	// without it is complete, and a listed name is a name a deploy must have.
+	"secrets": { "required": ["ENTRA_CLIENT_SECRET", "TURNSTILE_SECRET_KEY"] },
 	// The enquiry form endpoint (/api/*). Everything else is static.
 	"main": "./src/index.js",
 	// Astro writes the site to ./dist. `wrangler deploy` runs the build itself
@@ -42,7 +55,7 @@
 		"run_worker_first": ["/api/*"]
 	},
 	"observability": {
-		"enabled": true
+		"enabled": false
 	},
 	/**
 	 * Holds a validated enquiry from the moment it is written, just before the
@@ -115,6 +128,8 @@
 			"name": "x4-website-preview",
 			"workers_dev": true,
 			"preview_urls": true,
+			// Empty on purpose: see the top-level "routes".
+			"routes": [],
 			"assets": {
 				"directory": "./dist",
 				"not_found_handling": "404-page",

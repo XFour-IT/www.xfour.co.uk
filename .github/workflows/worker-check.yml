@@ -1,0 +1,32 @@
+name: Worker check
+
+# The public-address rule for the x4-website Worker (XFO-1800, XFO-1813):
+# `workers_dev` and `preview_urls` written out, a custom domain, the required
+# secret and var names. It reads the Wrangler config in this repository only.
+# It needs no token and no install step.
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  worker-check:
+    name: Worker config check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check the Worker config
+        working-directory: x4-website
+        run: npm run worker:check

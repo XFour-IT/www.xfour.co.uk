@@ -8,7 +8,9 @@
 		"dev": "astro dev",
 		"start": "astro dev",
 		"preview": "astro build && wrangler dev",
-		"deploy": "wrangler deploy",
+		"deploy": "wrangler deploy && npm run worker:verify",
+		"worker:check": "node ../scripts/worker-config.mjs check",
+		"worker:verify": "node ../scripts/worker-config.mjs verify",
 		"pretest": "astro build",
 		"test": "node --test 'test/*.test.mjs'"
 	},
