@@ -1,0 +1,12 @@
+{
+	"production": {
+		"vars": [
+			"DATAVERSE_URL",
+			"ENTRA_TENANT_ID",
+			"ENTRA_CLIENT_ID",
+			"TURNSTILE_SITE_KEY",
+			"LEAD_SOURCE_DYNAMICS",
+			"LEAD_SOURCE_MANAGED_IT"
+		]
+	}
+}

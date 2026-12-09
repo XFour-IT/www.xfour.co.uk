@@ -110,6 +110,37 @@ curl -s -o /dev/null -w '%{http_code}\n' https://www.xfour.co.uk/               
 
 Last read back: 27 Nov 2026 01:16 UTC, both `false` (XFO-1798).
 
+### The Worker check and the read-back (XFO-1813)
+
+`scripts/worker-config.mjs` is the starter's Worker check, copied unchanged from
+`XFour-IT/app-starter` `develop` at `2f79024` (rules in
+[`docs/WORKERS.md`](docs/WORKERS.md)). Do not edit it here; change it in the
+starter and copy it again.
+
+| Command (in `x4-website/`) | What it does | When it runs |
+| --- | --- | --- |
+| `npm run worker:check` | Reads `wrangler.jsonc` and `worker-required.json`. Fails when `workers_dev` or `preview_urls` is missing or wrong, the custom domain is missing, or a secret or var name is not listed. Needs no token. | Every pull request and every push to `main` (`.github/workflows/worker-check.yml`) |
+| `npm run worker:verify` | Reads the live Worker back from Cloudflare: `workers.dev` and preview URLs, and the required names. Exit 0 means Cloudflare has what the config says. Needs `CLOUDFLARE_API_TOKEN` (Workers Scripts Read) and the account id. | After a deploy |
+
+`secrets.required` in `wrangler.jsonc` lists the secrets (names only) and
+`worker-required.json` lists the plain vars. When the Worker reads a new
+`env.NAME`, add the name to one of them.
+
+**Where the read-back runs.** The site is deployed by Workers Builds with
+`npx wrangler deploy`, not by the `deploy` npm script, so the build does not
+run `worker:verify` (the build has no API token for it). The read-back is done
+by whoever merges to `main`, straight after the deploy finishes:
+
+1. `cd x4-website && npm run worker:verify -- --print` prints the requests and
+   the values to expect.
+2. Make each `GET` (with the Cloudflare connector or a read-only token) and
+   compare `enabled` and `previews_enabled` with the config: both `false`.
+3. Put the result and the time in the task comment. See "When the read-back
+   differs" in `docs/WORKERS.md` if it does not match.
+
+The `deploy` npm script (`wrangler deploy && npm run worker:verify`) is for a
+deploy that an approved task allows from a machine with a token.
+
 ### Why not by hand
 
 `wrangler deploy` builds whatever is in your local working copy and uploads
