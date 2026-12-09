@@ -129,7 +129,7 @@
 			// The XFour Access team and the AUD of the shared "Cloudflare Workers
 			// Preview URLs" application. Neither is secret.
 			"ACCESS_TEAM_DOMAIN": "xfour.cloudflareaccess.com",
-			"ACCESS_AUD": "931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f",
+			"ACCESS_AUD": "931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f", // gitleaks:allow (Access AUD tag, not a secret)
 			// Public by design. Lets the form draw itself on a Preview.
 			"TURNSTILE_SITE_KEY": "0x4AAAAAAFT_mDl3N3uC7M63"
 		}

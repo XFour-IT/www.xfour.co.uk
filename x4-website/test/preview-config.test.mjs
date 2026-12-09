@@ -49,7 +49,7 @@ const PRODUCTION_ONLY_VARS = ['DATAVERSE_URL', 'ENTRA_TENANT_ID', 'ENTRA_CLIENT_
 const SECRET_NAMES = ['ENTRA_CLIENT_SECRET', 'TURNSTILE_SECRET_KEY', 'ALERT_WEBHOOK_URL'];
 // The shared "Cloudflare Workers Preview URLs" Access application (not secret).
 const ACCESS_TEAM_DOMAIN = 'xfour.cloudflareaccess.com';
-const ACCESS_AUD = '931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f';
+const ACCESS_AUD = '931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f'; // gitleaks:allow (Access AUD tag, not a secret)
 
 test('the production Worker has no workers.dev address and no preview URLs', () => {
 	assert.equal(config.name, 'x4-website');
