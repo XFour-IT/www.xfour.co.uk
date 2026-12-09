@@ -13,8 +13,8 @@
 	 *   - preview_urls: no <version>-x4-website.xfour.workers.dev address for
 	 *     every stored version, old and unreleased ones included.
 	 * Wrangler turns both ON when they are left out, so do not delete them.
-	 * Branch previews are a different Worker: see "env.preview" at the bottom
-	 * and "Previews" in the README.
+	 * Pull-request previews are Worker Previews of this Worker: see "previews"
+	 * at the bottom and "Previews" in the README.
 	 */
 	"workers_dev": false,
 	"preview_urls": false,
@@ -87,52 +87,51 @@
 		// Integer values of the two new Lead Source option set entries.
 		// "Web — Dynamics 365" and "Web — Managed IT".
 		"LEAD_SOURCE_DYNAMICS": "828640001",
-		"LEAD_SOURCE_MANAGED_IT": "828640002"
+		"LEAD_SOURCE_MANAGED_IT": "828640002",
+		// Production marker: src/index.js answers 404 to any *.workers.dev host,
+		// so a version or preview URL that someone turns on later does not serve
+		// this code (XFO-2844). A Preview sets "preview" in the block below.
+		"APP_ENV": "production"
 		// No owner here. The Power Automate flow in dynamics/website-enquiries
 		// gives each Lead to its journey's owner, so the app user never needs
 		// Read on Leads it does not own. See docs/lead-forms.md.
 	},
-	"env": {
-		/**
-		 * The preview Worker, `x4-website-preview` (XFO-1798). Workers Builds
-		 * sends every branch push here, never to the production Worker.
-		 *
-		 * It is a different Worker, so it has none of production's secrets. Keep
-		 * it that way — never add to it:
-		 *   - ENTRA_CLIENT_SECRET or TURNSTILE_SECRET_KEY (no `wrangler secret
-		 *     put --env preview`);
-		 *   - the Dataverse vars, the ENQUIRY_RETRY_KV namespace or a cron.
-		 * With X4_PREVIEW set, src/index.js answers 503 on POST /api/enquiry,
-		 * skips the retry run, and sends `X-Robots-Tag: noindex, nofollow` on
-		 * every response. test/preview-config.test.mjs fails the build if any of
-		 * this changes.
-		 *
-		 * vars, kv_namespaces and triggers are written out because Wrangler does
-		 * not carry vars and bindings into an environment, but it does carry
-		 * triggers — without the empty list the preview would run the cron.
-		 */
-		"preview": {
-			"name": "x4-website-preview",
-			"workers_dev": true,
-			"preview_urls": true,
-			"assets": {
-				"directory": "./dist",
-				"not_found_handling": "404-page",
-				"html_handling": "auto-trailing-slash",
-				"binding": "ASSETS",
-				// Every request goes through the Worker here, so that it can add
-				// the noindex header to pages and assets as well as to /api/*.
-				"run_worker_first": true
-			},
-			"kv_namespaces": [],
-			"triggers": {
-				"crons": []
-			},
-			"vars": {
-				"X4_PREVIEW": "1",
-				// Public by design. Lets the form draw itself on the preview.
-				"TURNSTILE_SITE_KEY": "0x4AAAAAAFT_mDl3N3uC7M63"
-			}
+	/**
+	 * Previews of this Worker (XFO-2850, XFO-2844). One Worker per app:
+	 * production is this Worker, and a pull request runs as a Preview of it
+	 * (`wrangler preview --name pr-<n>`, run by .github/workflows/worker-preview.yml).
+	 * There is no `x4-website-preview` Worker and no `env` block any more.
+	 *
+	 * A Preview does NOT get the production settings. It gets only this block:
+	 * no Dataverse var, no ENQUIRY_RETRY_KV, no secret, no cron, no route. Keep
+	 * it that way. Never add to it ENTRA_CLIENT_SECRET or TURNSTILE_SECRET_KEY
+	 * (no `wrangler preview base-config secret put`), a KV namespace, a Dataverse
+	 * var or a service binding. With APP_ENV "preview" src/index.js answers 503
+	 * on POST /api/enquiry, skips the retry run, sends `X-Robots-Tag: noindex`
+	 * and answers 403 to a request with no valid Cloudflare Access token.
+	 * test/preview-config.test.mjs fails the build if any of this changes.
+	 *
+	 * The static pages come from the top-level `assets` block, as in production.
+	 * A Preview has no `assets` setting of its own.
+	 *
+	 * Address: https://pr-<n>.x4-website-previews.xfour.co.uk, a preview-only
+	 * custom domain (enabled false, previews_enabled true, attached in the
+	 * dashboard like www.xfour.co.uk; not in this file, so a deploy never touches
+	 * a domain). It is behind Cloudflare Access: XFour staff and the CI token.
+	 * Not a public address: `preview_urls` is false above.
+	 */
+	"previews": {
+		"observability": {
+			"enabled": false
+		},
+		"vars": {
+			"APP_ENV": "preview",
+			// The XFour Access team and the AUD of the shared "Cloudflare Workers
+			// Preview URLs" application. Neither is secret.
+			"ACCESS_TEAM_DOMAIN": "xfour.cloudflareaccess.com",
+			"ACCESS_AUD": "931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f", // gitleaks:allow (Access AUD tag, not a secret)
+			// Public by design. Lets the form draw itself on a Preview.
+			"TURNSTILE_SITE_KEY": "0x4AAAAAAFT_mDl3N3uC7M63"
 		}
 	}
 	/**

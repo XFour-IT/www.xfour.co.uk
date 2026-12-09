@@ -12,6 +12,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import worker from '../src/index.js';
+import { clearAccessCache } from '../src/access.js';
+import { TEAM, AUD, makeKey, sign, good, certsFetch } from './access-helper.mjs';
 
 const CONFIGURED_ENV = {
 	DATAVERSE_URL: 'https://example.crm11.dynamics.com',
@@ -404,31 +406,47 @@ test('production refuses a post that claims to come from a workers.dev address',
 /* The preview Worker (XFO-1798)                                              */
 /* -------------------------------------------------------------------------- */
 
-// What wrangler.jsonc gives the preview Worker: the flag, the public site key
-// and the asset server. Nothing else.
+// What the `previews` block of wrangler.jsonc gives a Preview: APP_ENV, the
+// Access settings, the public site key and the asset server. Nothing else.
 const PREVIEW_ENV = {
-	X4_PREVIEW: '1',
+	APP_ENV: 'preview',
+	ACCESS_TEAM_DOMAIN: TEAM,
+	ACCESS_AUD: AUD,
 	TURNSTILE_SITE_KEY: '0xSITEKEY',
 	ASSETS: { fetch: async () => new Response('asset', { status: 200 }) },
 };
-const PREVIEW_ORIGIN = 'https://my-branch-x4-website-preview.xfour.workers.dev';
+const PREVIEW_ORIGIN = 'https://pr-12.x4-website-previews.xfour.co.uk';
 
-async function postToPreview(env) {
+// Every request to a Preview carries a valid Access token (XFO-2850). The Access
+// certs URL is the only outbound call these tests allow; any other call throws.
+const accessKey = await makeKey('k1');
+const ACCESS_TOKEN = await sign(accessKey, 'k1', good(Date.now()));
+const asPreview = (url, init = {}) =>
+	new Request(url, { ...init, headers: { ...(init.headers || {}), 'Cf-Access-Jwt-Assertion': ACCESS_TOKEN } });
+
+async function withPreviewFetch(run) {
 	const realFetch = globalThis.fetch;
-	globalThis.fetch = async () => {
-		throw new Error('no outbound call expected');
-	};
+	clearAccessCache();
+	globalThis.fetch = certsFetch(accessKey.jwk);
 	try {
-		const request = new Request(`${PREVIEW_ORIGIN}/api/enquiry`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: PREVIEW_ORIGIN },
-			body: new URLSearchParams(VALID_DYNAMICS),
-		});
-		return await worker.fetch(request, env, {});
+		return await run();
 	} finally {
 		globalThis.fetch = realFetch;
 	}
 }
+
+const postToPreview = (env) =>
+	withPreviewFetch(() =>
+		worker.fetch(
+			asPreview(`${PREVIEW_ORIGIN}/api/enquiry`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: PREVIEW_ORIGIN },
+				body: new URLSearchParams(VALID_DYNAMICS),
+			}),
+			env,
+			{},
+		),
+	);
 
 test('a preview answers 503 to an enquiry and calls nothing', async () => {
 	const response = await postToPreview(PREVIEW_ENV);
@@ -438,7 +456,7 @@ test('a preview answers 503 to an enquiry and calls nothing', async () => {
 
 test('a preview still answers 503 if production secrets are bound to it by mistake', async () => {
 	const kv = createFakeKV();
-	const response = await postToPreview({ ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, X4_PREVIEW: '1' });
+	const response = await postToPreview({ ...CONFIGURED_ENV, ...PREVIEW_ENV, ENQUIRY_RETRY_KV: kv });
 	assert.equal(response.status, 503);
 	assert.equal(kv.size(), 0, 'a preview must not write a retry record');
 });
@@ -451,7 +469,7 @@ test('a preview does not run the retry job', async () => {
 		throw new Error('no outbound call expected');
 	};
 	try {
-		const result = await worker.scheduled({}, { ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, X4_PREVIEW: '1' }, {});
+		const result = await worker.scheduled({}, { ...CONFIGURED_ENV, ...PREVIEW_ENV, ENQUIRY_RETRY_KV: kv }, {});
 		assert.deepEqual(result, { attempted: 0, created: 0 });
 	} finally {
 		globalThis.fetch = realFetch;
@@ -459,16 +477,32 @@ test('a preview does not run the retry job', async () => {
 });
 
 test('every preview response tells search engines to keep out', async () => {
-	const page = await worker.fetch(new Request(`${PREVIEW_ORIGIN}/contact-us`), PREVIEW_ENV, {});
-	assert.equal(page.status, 200);
-	assert.equal(await page.text(), 'asset');
-	assert.equal(page.headers.get('X-Robots-Tag'), 'noindex, nofollow');
-
-	const api = await worker.fetch(new Request(`${PREVIEW_ORIGIN}/api/form-config`), PREVIEW_ENV, {});
-	assert.equal(api.headers.get('X-Robots-Tag'), 'noindex, nofollow');
-
+	await withPreviewFetch(async () => {
+		const api = await worker.fetch(asPreview(`${PREVIEW_ORIGIN}/api/form-config`), PREVIEW_ENV, {});
+		assert.equal(api.status, 200);
+		assert.equal(api.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+	});
 	const refused = await postToPreview(PREVIEW_ENV);
 	assert.equal(refused.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+	const denied = await worker.fetch(new Request(`${PREVIEW_ORIGIN}/api/form-config`), PREVIEW_ENV, {});
+	assert.equal(denied.status, 403);
+	assert.equal(denied.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+});
+
+test('a preview accepts a post from its own preview host and from no other', async () => {
+	const other = await withPreviewFetch(() =>
+		worker.fetch(
+			asPreview(`${PREVIEW_ORIGIN}/api/enquiry`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://x4-website.xfour.workers.dev' },
+				body: new URLSearchParams(VALID_DYNAMICS),
+			}),
+			PREVIEW_ENV,
+			{},
+		),
+	);
+	assert.equal(other.status, 403);
+	assert.deepEqual(await other.json(), { ok: false, error: 'bad_origin' });
 });
 
 test('production responses carry no noindex header', async () => {
@@ -476,7 +510,7 @@ test('production responses carry no noindex header', async () => {
 	assert.equal(page.headers.get('X-Robots-Tag'), null);
 });
 
-test('a host that only looks like our preview subdomain is refused', async () => {
+test('production refuses a post that claims to come from the preview host', async () => {
 	const realFetch = globalThis.fetch;
 	globalThis.fetch = async () => {
 		throw new Error('no outbound call expected');
@@ -484,16 +518,34 @@ test('a host that only looks like our preview subdomain is refused', async () =>
 	try {
 		const request = new Request('https://www.xfour.co.uk/api/enquiry', {
 			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-www-form-urlencoded',
-				Origin: 'https://notxfour.workers.dev',
-			},
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: PREVIEW_ORIGIN },
 			body: new URLSearchParams(VALID_DYNAMICS),
 		});
 		const response = await worker.fetch(request, CONFIGURED_ENV, {});
 		assert.equal(response.status, 403);
 	} finally {
 		globalThis.fetch = realFetch;
+	}
+});
+
+test('a host that only looks like our preview host is refused', async () => {
+	for (const origin of [
+		'https://notx4-website-previews.xfour.co.uk',
+		'https://x4-website-previews.xfour.co.uk.evil.example',
+		'https://pr-12.x4-website-previews.xfour.workers.dev',
+	]) {
+		const response = await withPreviewFetch(() =>
+			worker.fetch(
+				asPreview(`${PREVIEW_ORIGIN}/api/enquiry`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin },
+					body: new URLSearchParams(VALID_DYNAMICS),
+				}),
+				PREVIEW_ENV,
+				{},
+			),
+		);
+		assert.equal(response.status, 403, origin);
 	}
 });
 
