@@ -639,6 +639,61 @@ test('a Dataverse failure posts to the alert webhook when one is configured', as
 	assert.match(payload.text, /journey=dynamics/);
 });
 
+const ALERT_URL = 'https://alerts.example/webhook';
+
+/** Asserts that no value the visitor typed, and no Dataverse error text, is in the alert. */
+function assertNoPersonalData(text) {
+	for (const form of [VALID_DYNAMICS, VALID_MANAGED_IT]) {
+		for (const [field, value] of Object.entries(form)) {
+			if (field === 'journey') continue; // the journey name is allowed in the alert
+			if (value.length < 8) continue; // short values ('2', '24/7') would match by chance
+			assert.ok(!text.includes(value), `alert must not contain "${value}"`);
+		}
+	}
+	assert.ok(!text.includes('dataverse said no'), 'alert must not carry the Dataverse error text');
+}
+
+test('the alert names the event, the time and the KV key, and holds no form data (XFO-3183)', async () => {
+	const kv = createFakeKV();
+	const env = { ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, ALERT_WEBHOOK_URL: ALERT_URL };
+
+	const { calls } = await post(VALID_DYNAMICS, env, { dataverse: { status: 500 } });
+
+	const text = JSON.parse(calls.find((c) => c.url === ALERT_URL).init.body).text;
+	const [key] = (await kv.list({ prefix: 'enquiry:' })).keys.map((k) => k.name);
+	assert.ok(key, 'the enquiry should be waiting in KV');
+	assert.match(text, /^enquiry_dataverse_failed at=\d{4}-\d\d-\d\dT/);
+	assert.ok(text.includes(`kv_key=${key}`), 'alert must carry the KV key');
+	assert.match(text, /status=500/);
+	assertNoPersonalData(text);
+});
+
+test('a failed scheduled retry alerts with the KV key and no form data', async () => {
+	const kv = createFakeKV();
+	const env = { ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, ALERT_WEBHOOK_URL: ALERT_URL };
+	await post(VALID_MANAGED_IT, env, { dataverse: { status: 500 } });
+	const [key] = (await kv.list({ prefix: 'enquiry:' })).keys.map((k) => k.name);
+
+	const { calls, fetchImpl } = stubOutboundFetch({ dataverse: { status: 500 } });
+	await withStubbedFetch(fetchImpl, () => worker.scheduled({}, env, {}));
+
+	const text = JSON.parse(calls.find((c) => c.url === ALERT_URL).init.body).text;
+	assert.ok(text.includes(`kv_key=${key}`));
+	assertNoPersonalData(text);
+});
+
+test('a not-configured enquiry alerts too, with config names only (XFO-3183)', async () => {
+	const env = { ...CONFIGURED_ENV, DATAVERSE_URL: '', ALERT_WEBHOOK_URL: ALERT_URL };
+
+	const { status, calls } = await post(VALID_DYNAMICS, env);
+
+	assert.equal(status, 503);
+	const text = JSON.parse(calls.find((c) => c.url === ALERT_URL).init.body).text;
+	assert.match(text, /^enquiry_not_configured at=\d{4}-/);
+	assert.match(text, /journey=dynamics/);
+	assertNoPersonalData(text);
+});
+
 test('no ALERT_WEBHOOK_URL means no webhook call, same as today', async () => {
 	const { calls } = await post(VALID_DYNAMICS, CONFIGURED_ENV, { dataverse: { status: 500 } });
 	assert.equal(calls.filter((c) => c.url.startsWith('https://alerts.example')).length, 0);

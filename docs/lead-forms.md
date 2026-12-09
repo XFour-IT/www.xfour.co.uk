@@ -484,27 +484,51 @@ up yet — same reasoning as the endpoint's own 503.
 
 ### Alerting on a stuck enquiry
 
-`enquiry_dataverse_failed` was always logged; it is easy to miss in the
-Cloudflare dashboard, which is the thing XFO-72 exists to fix. Set the
-`ALERT_WEBHOOK_URL` secret to a Slack or Microsoft Teams incoming webhook URL
-(either is free and already in use at XFour) and the Worker posts
-`{ "text": "enquiry_dataverse_failed: ..." }` to it on every failed create,
-inline or retried:
+Workers Logs can be off (XFO-3182), so the alert is the way a person finds out.
+Set the `ALERT_WEBHOOK_URL` secret to a Slack or Microsoft Teams incoming
+webhook URL and the Worker posts `{ "text": "..." }` to it when an enquiry does
+not become a Lead:
 
 ```bash
 cd x4-website
-npx wrangler secret put ALERT_WEBHOOK_URL
+npx wrangler secret put ALERT_WEBHOOK_URL   # paste the URL at the prompt
+npx wrangler secret list                    # check by name; never print the value
 ```
 
 It is a secret, not a `vars` entry, because anyone holding the URL can post to
-that channel. Leaving it unset is safe — the Worker only logs, exactly as
-before — so the retry and the KV write-ahead work whether or not this is set
-up; this one step is the only thing standing between "a customer tells us" and
-"we already knew".
+that channel. Leaving it unset is safe: the Worker only logs, and the retry and
+the KV write-ahead work either way.
 
-A failed alert post (the webhook URL is wrong, or unreachable) is itself only
-logged (`enquiry_alert_failed`) and never turns a reported Dataverse failure
-into a 500 for the visitor.
+What the alert says (one line, no form data):
+
+| Event | When | Text |
+| --- | --- | --- |
+| `enquiry_dataverse_failed` | The Dataverse create failed, inline or in a 10-minute retry. | `enquiry_dataverse_failed at=<time> journey=<journey> status=<http status, 0 = no answer> kv_key=enquiry:<id>` |
+| `enquiry_not_configured` | A valid enquiry arrived while a Dataverse setting is blank. | `enquiry_not_configured at=<time> journey=<journey> missing=<setting names>` |
+
+The alert never holds the visitor's name, email, phone, company or message, and
+never Dataverse's error text (that can quote form fields). The full error is
+only in the Worker log. `reportEvent` in `src/index.js` builds the text; keep
+form data out of it.
+
+A failed alert post (wrong or unreachable URL) is only logged
+(`enquiry_alert_failed`) and never turns a reported failure into a 500 for the
+visitor.
+
+### Finding a lost enquiry without logs
+
+1. **`enquiry_dataverse_failed`:** the enquiry is safe in `ENQUIRY_RETRY_KV`
+   under the `kv_key` from the alert, and the cron retries it every 10 minutes
+   until a Lead exists. Read it with
+   `npx wrangler kv key get --namespace-id <id> "enquiry:<id>"` (the id is in
+   `wrangler.jsonc`); the record holds the journey, the Lead body and the retry
+   count. Handle it as customer data: do not paste it into a task or chat. List
+   what is waiting with `npx wrangler kv key list --namespace-id <id> --prefix enquiry:`.
+   An alert that repeats every 10 minutes means the retry still fails.
+2. **`enquiry_not_configured`:** nothing is stored. The visitor saw an error
+   and the enquiry is **not recoverable** from the Worker. Fix the blank setting
+   named in `missing=`; the alert time shows how long the form was down. Ask
+   the Engineering Lead whether to contact visitors from that window.
 
 ---
 

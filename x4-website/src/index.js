@@ -182,6 +182,8 @@ async function handleEnquiry(request, env, ctx) {
 	const config = dataverseConfig(env);
 	if (!config.ok) {
 		console.error('enquiry_not_configured', config.missing.join(','));
+		// Nothing is stored in this case (no config, no retry), so there is no KV key.
+		await reportEvent(env, 'enquiry_not_configured', { journey: journeyKey, missing: config.missing.join(',') });
 		return json({ ok: false, error: 'not_configured' }, 503);
 	}
 
@@ -195,7 +197,7 @@ async function handleEnquiry(request, env, ctx) {
 
 	const created = await createLead(config.value, lead, env);
 	if (!created.ok) {
-		await reportDataverseFailure(env, created, journeyKey);
+		await reportDataverseFailure(env, created, journeyKey, retryKey(submissionId));
 		// The record stays in ENQUIRY_RETRY_KV. The Cron Trigger retries it, so
 		// the enquiry survives even though this request answers an error.
 		return json({ ok: false, error: 'crm_unavailable' }, 502);
@@ -270,7 +272,7 @@ async function retryPendingEnquiries(env) {
 			record.attempts += 1;
 			record.lastFailedAt = new Date().toISOString();
 			await env.ENQUIRY_RETRY_KV.put(name, JSON.stringify(record));
-			await reportDataverseFailure(env, result, record.journeyKey);
+			await reportDataverseFailure(env, result, record.journeyKey, name);
 		}
 		cursor = page.list_complete ? undefined : page.cursor;
 	} while (cursor);
@@ -282,12 +284,25 @@ async function retryPendingEnquiries(env) {
 /* Alerting                                                                   */
 /* -------------------------------------------------------------------------- */
 
-async function reportDataverseFailure(env, created, journeyKey) {
+async function reportDataverseFailure(env, created, journeyKey, kvKey) {
+	// The full detail (Dataverse's error text can quote form fields) goes to the
+	// Worker log only. The alert carries no form data: see reportEvent.
 	console.error('enquiry_dataverse_failed', created.status, created.detail);
-	await sendAlert(
-		env,
-		`enquiry_dataverse_failed: journey=${journeyKey} status=${created.status} detail=${String(created.detail).slice(0, 300)}`,
-	);
+	await reportEvent(env, 'enquiry_dataverse_failed', { journey: journeyKey, status: created.status, kv_key: kvKey });
+}
+
+/**
+ * Builds the alert text from an event name, the time, and short facts that are
+ * never form data (journey, HTTP status, the KV key, names of missing config).
+ * Do not add name, email, phone, message or Dataverse error text here: the
+ * alert lands in a shared channel.
+ */
+async function reportEvent(env, event, facts) {
+	const parts = [event, `at=${new Date().toISOString()}`];
+	for (const [k, v] of Object.entries(facts)) {
+		if (v !== undefined && v !== '') parts.push(`${k}=${v}`);
+	}
+	await sendAlert(env, parts.join(' '));
 }
 
 /**
