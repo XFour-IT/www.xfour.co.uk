@@ -55,7 +55,7 @@
 		"run_worker_first": ["/api/*"]
 	},
 	"observability": {
-		"enabled": true
+		"enabled": false
 	},
 	/**
 	 * Holds a validated enquiry from the moment it is written, just before the
