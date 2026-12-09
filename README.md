@@ -35,68 +35,77 @@ Two things worth knowing:
 
 **The site deploys itself. Do not run `wrangler deploy` on your laptop.**
 
-Two Cloudflare Workers are connected to this repository with
+One Cloudflare Worker, `x4-website`, is connected to this repository with
 [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/).
 Cloudflare watches the repository and builds it:
 
 | Push to | Worker | Build command | Deploy command | Result |
 | --- | --- | --- | --- | --- |
 | `main` | `x4-website` | `npm ci` | `npx wrangler deploy` | Live on [www.xfour.co.uk](https://www.xfour.co.uk) |
-| `main` | `x4-website-preview` | `npm ci` | `npx wrangler deploy --env preview` | A copy of `main` on <https://x4-website-preview.xfour.workers.dev> |
-| any other branch | `x4-website-preview` | `npm ci` | `npx wrangler versions upload --env preview` | A preview of the branch, on its own URL |
 
-All three run in the `x4-website` directory.
+It runs in the `x4-website` directory. Wrangler runs the Astro build itself
+before it uploads anything — `wrangler.jsonc` sets `build.command` to
+`npm run build` — so the commands above are the whole pipeline.
 
-Wrangler runs the Astro build itself before it uploads anything — `wrangler.jsonc`
-sets `build.command` to `npm run build`. So the commands above are the whole
-pipeline.
-
-So: open a pull request, wait for the **Workers Builds: x4-website-preview**
-check, follow it for the preview URL, look at the site in a browser, then merge.
-What is on `main` is what is live.
+A pull request is not deployed by Workers Builds. The **Worker Preview**
+GitHub Actions workflow (`.github/workflows/worker-preview.yml`) tests it and
+runs it as a Preview of `x4-website`. So: open a pull request, wait for the
+**Preview** check, follow the URL in the comment, look at the site in a
+browser, then merge. What is on `main` is what is live.
 
 ### Previews
 
-A branch is never built on the production Worker. It goes to a second Worker,
-`x4-website-preview`, which is the `preview` environment in `wrangler.jsonc`
-(XFO-1798, 27 Nov 2026). Two rules sit behind that, and both are tested in
-`test/preview-config.test.mjs` and `test/enquiry.test.mjs`:
+One Worker per app (XFO-2850, XFO-2844, 9 Dec 2026). There is no
+`x4-website-preview` Worker and no `env` block in `wrangler.jsonc`. A pull
+request runs as a **Worker Preview** of `x4-website`: `wrangler preview --name
+pr-<number>`, with the `previews` block of `wrangler.jsonc` and nothing else.
+Production vars, bindings and secrets are never copied to a Preview. Three
+rules sit behind that, all tested in `test/preview-config.test.mjs`,
+`test/access.test.mjs` and `test/enquiry.test.mjs`:
 
 1. **Only www.xfour.co.uk runs code that has the CRM key.** The production
    Worker has `workers_dev: false` and `preview_urls: false`, so it has no
    `workers.dev` address at all — not for the live version, not for an old one,
-   not for a branch. The preview Worker has no `ENTRA_CLIENT_SECRET`, no
-   `TURNSTILE_SECRET_KEY`, no Dataverse vars, no `ENQUIRY_RETRY_KV` and no cron.
-   A form sent on a preview answers `503 not_configured` and shows "call us
-   instead". It cannot create a Lead.
-2. **A preview cannot be indexed.** Every response from the preview Worker
-   carries an `X-Robots-Tag` header. From outside it reads `noindex`:
-   Cloudflare sends that itself on every `workers.dev` address. The Worker
-   sets `noindex, nofollow` as well, so the rule does not depend on that
-   default.
+   not for a branch — and it answers 404 to a `*.workers.dev` host anyway
+   (`APP_ENV` is `production`). A Preview has no `ENTRA_CLIENT_SECRET`, no
+   `TURNSTILE_SECRET_KEY`, no Dataverse vars, no `ENQUIRY_RETRY_KV`, no cron
+   and no route. A form sent on a Preview answers `503 not_configured` and
+   shows "call us instead". It cannot create a Lead.
+2. **A Preview is behind Cloudflare Access.** Its address is
+   `https://pr-<number>.x4-website-previews.xfour.co.uk`, a preview-only custom
+   domain (`enabled: false`, `previews_enabled: true`). XFour staff sign in
+   with their `@xfour.co.uk` email; CI uses a service token. The Worker checks
+   the Access token on `/api/*` as a second layer (`src/access.js`, 403 without
+   one). The static pages are protected by the Access application alone,
+   because pages are served by the asset server before the Worker.
+3. **A Preview cannot be indexed.** Behind Access a crawler only ever gets a
+   sign-in redirect, and the Worker sets `X-Robots-Tag: noindex, nofollow` on
+   every response it makes.
 
-Where to find a preview:
+The preview-only domain is attached to `x4-website` in Cloudflare (Workers →
+`x4-website` → Domains), like `www.xfour.co.uk`. It is **not** in
+`wrangler.jsonc`: Wrangler replaces the Worker's custom-domain list with the
+`routes` it is given, so a `routes` entry could remove `www.xfour.co.uk` on
+the next deploy. `test/preview-config.test.mjs` fails if `routes` appears.
 
-| What | Address |
-| --- | --- |
-| The branch, latest push | `https://<branch-name>-x4-website-preview.xfour.workers.dev` — only when the branch name has no `/` in it |
-| One push | `https://<version-prefix>-x4-website-preview.xfour.workers.dev` — the link in the Workers Builds check |
-| `main` as built, not through the zone | <https://x4-website-preview.xfour.workers.dev> |
+Where to find a Preview: the comment the **Preview** check leaves on the pull
+request. It is deleted when the pull request closes.
 
-Name a branch `xfo-123-short-title`, not `feature/short-title`, to get the
-stable branch address.
+Never do these, each one breaks rule 1 or 2:
 
-Never do these, each one breaks rule 1:
-
-- `wrangler secret put … --env preview`, or a secret added to
-  `x4-website-preview` in the dashboard;
-- a KV namespace, a Dataverse var or a cron under `env.preview` in
-  `wrangler.jsonc`;
+- `wrangler preview base-config secret put …` or a Preview secret. A Preview
+  has no secret;
+- a KV namespace, a Dataverse var, a cron or a service binding in the
+  `previews` block of `wrangler.jsonc`;
 - `workers_dev` or `preview_urls` deleted from, or set to `true` at, the top of
   `wrangler.jsonc`. Wrangler turns both **on** when they are missing, and the
   next deploy of `main` would then put every stored version of the production
   Worker back on the internet;
-- a "Deploy non-production branches" trigger on the `x4-website` Worker.
+- a `routes` entry in `wrangler.jsonc` (see above);
+- a new `x4-website-preview`, `-dev`, `-staging` or `-test` Worker;
+- a "Deploy non-production branches" trigger on the `x4-website` Worker;
+- `wrangler versions upload`, `--preview-alias` or promoting a Preview to
+  production. Production is only a new `wrangler deploy` from `main`.
 
 To check the production Worker's setting, read it back from the Cloudflare API.
 Both values must be `false`:
@@ -108,7 +117,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://x4-website.xfour.workers.dev/  
 curl -s -o /dev/null -w '%{http_code}\n' https://www.xfour.co.uk/                # 200
 ```
 
-Last read back: 27 Nov 2026 01:16 UTC, both `false` (XFO-1798).
+Last read back: 27 Nov 2026 01:16 UTC, both `false` (XFO-1798). On 9 Dec 2026
+the domains of `x4-website` were `www.xfour.co.uk` (`enabled: true`,
+`previews_enabled: false`) and `x4-website-previews.xfour.co.uk` (`enabled:
+false`, `previews_enabled: true`).
 
 ### Why not by hand
 
@@ -135,18 +147,12 @@ Fonts and Rocket Loader turned on, so the edge rewrites the HTML on the way out.
 It replaces the Google Fonts stylesheet link with an inlined `@font-face` block
 and adds a loader script. The files themselves are untouched.
 
-Compare against the preview Worker instead. It is on a `workers.dev` address,
-which does not go through the zone, so it serves exactly what was built. Its
-own address always has the latest `main`:
-
-```sh
-cd x4-website && npm ci && npm run build
-curl -sL https://x4-website-preview.xfour.workers.dev/about-us \
-  | diff - dist/about-us.html
-```
-
-The production Worker has no such address (see "Previews" above). To see which
-commit is live, look at Worker → Deployments → Builds.
+Compare against the build instead: `cd x4-website && npm ci && npm run build`
+writes the files as they are before the edge touches them. (The old
+`x4-website-preview.xfour.workers.dev` address, which skipped the zone, is gone
+with that Worker. A Preview is on a host in the `xfour.co.uk` zone, so the same
+rewriting may apply there.) To see which commit is live, look at Worker →
+Deployments → Builds.
 
 ### Working on it locally
 

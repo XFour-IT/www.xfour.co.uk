@@ -1,12 +1,15 @@
 /**
- * Guards wrangler.jsonc (XFO-1798).
+ * Guards wrangler.jsonc (XFO-1798, XFO-2850).
  *
- * Two rules, and a build that breaks either one must fail:
- *   (a) only www.xfour.co.uk runs code that has the CRM key — so the
- *       production Worker has no workers.dev address and no preview URLs, and
- *       the preview Worker has no Dataverse config, no retry KV and no cron;
- *   (b) a preview cannot be indexed — so the preview Worker runs the Worker in
- *       front of every request, with the flag that makes it send noindex.
+ * Rules, and a build that breaks one must fail:
+ *   (a) one Worker per app: there is no second (`-preview`, `-dev`, `-staging`,
+ *       `-test`) Worker and no `env` block for one. A pull request runs as a
+ *       Worker Preview of x4-website (the `previews` block);
+ *   (b) only www.xfour.co.uk runs code that has the CRM key: the production
+ *       Worker has no workers.dev address and no preview URLs, and a Preview
+ *       has no Dataverse config, no secret, no KV, no cron and no route;
+ *   (c) a Preview cannot be indexed and is behind Cloudflare Access: it has the
+ *       Access settings, and src/index.js sends noindex when APP_ENV is "preview".
  *
  * Wrangler turns workers_dev and preview_urls ON when they are left out, so
  * "missing" is as wrong as "true".
@@ -40,10 +43,13 @@ function parseJsonc(text) {
 }
 
 const config = parseJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
-const preview = config.env && config.env.preview;
+const preview = config.previews;
 
-const PRODUCTION_ONLY_VARS = ['DATAVERSE_URL', 'ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID'];
+const PRODUCTION_ONLY_VARS = ['DATAVERSE_URL', 'ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID', 'LEAD_SOURCE_DYNAMICS', 'LEAD_SOURCE_MANAGED_IT'];
 const SECRET_NAMES = ['ENTRA_CLIENT_SECRET', 'TURNSTILE_SECRET_KEY', 'ALERT_WEBHOOK_URL'];
+// The shared "Cloudflare Workers Preview URLs" Access application (not secret).
+const ACCESS_TEAM_DOMAIN = 'xfour.cloudflareaccess.com';
+const ACCESS_AUD = '931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f';
 
 test('the production Worker has no workers.dev address and no preview URLs', () => {
 	assert.equal(config.name, 'x4-website');
@@ -51,31 +57,38 @@ test('the production Worker has no workers.dev address and no preview URLs', () 
 	assert.equal(config.preview_urls, false, 'preview_urls must be written out as false');
 });
 
-test('the production Worker is not marked as a preview', () => {
+test('the production Worker says it is production, and is not marked as a preview', () => {
+	assert.equal(config.vars.APP_ENV, 'production');
 	assert.equal(config.vars.X4_PREVIEW, undefined);
 	assert.notEqual(config.assets.run_worker_first, true);
 });
 
-test('previews are a separate Worker', () => {
-	assert.ok(preview, 'expected env.preview in wrangler.jsonc');
-	assert.equal(preview.name, 'x4-website-preview');
-	assert.notEqual(preview.name, config.name);
+test('one Worker per app: no second Worker and no env block', () => {
+	assert.equal(config.env, undefined, 'one Worker per app: use the `previews` block (XFO-2844)');
+	assert.doesNotMatch(config.name, /-(dev|staging|test|preview)$/);
+	assert.ok(preview, 'expected a `previews` block in wrangler.jsonc');
 });
 
-test('the preview Worker has no Dataverse config, no secret, no KV and no cron', () => {
+test('a Preview has no route, no Dataverse config, no secret, no KV and no cron', () => {
 	for (const name of PRODUCTION_ONLY_VARS.concat(SECRET_NAMES)) {
-		assert.equal(preview.vars[name], undefined, `${name} must not be set on the preview Worker`);
+		assert.equal(preview.vars[name], undefined, `${name} must not be set on a Preview`);
 	}
-	assert.deepEqual(preview.kv_namespaces, [], 'the preview must not bind ENQUIRY_RETRY_KV');
-	// Wrangler carries `triggers` into an environment, so it has to be emptied here.
-	assert.deepEqual(preview.triggers, { crons: [] });
-	for (const kind of ['d1_databases', 'r2_buckets', 'services', 'durable_objects', 'queues']) {
-		assert.equal(preview[kind], undefined, `the preview must not bind ${kind}`);
+	assert.equal(preview.kv_namespaces, undefined, 'a Preview must not bind ENQUIRY_RETRY_KV');
+	for (const kind of ['routes', 'triggers', 'd1_databases', 'r2_buckets', 'services', 'durable_objects', 'queues', 'secrets_store_secrets', 'workflows']) {
+		assert.equal(preview[kind], undefined, `a Preview must not have ${kind}`);
 	}
+	assert.equal(preview.observability.enabled, false, 'a Preview keeps no request logs');
 });
 
-test('the preview Worker sends noindex on every response', () => {
-	assert.equal(preview.vars.X4_PREVIEW, '1');
-	assert.equal(preview.assets.run_worker_first, true);
-	assert.equal(preview.assets.binding, 'ASSETS');
+test('a Preview is marked, behind Access, and answers noindex', () => {
+	assert.equal(preview.vars.APP_ENV, 'preview');
+	assert.equal(preview.vars.ACCESS_TEAM_DOMAIN, ACCESS_TEAM_DOMAIN);
+	assert.equal(preview.vars.ACCESS_AUD, ACCESS_AUD);
+	assert.equal(preview.vars.X4_PREVIEW, undefined);
+	assert.equal(config.assets.binding, 'ASSETS');
+});
+
+test('the Worker file lists no custom domain (a deploy never touches www.xfour.co.uk)', () => {
+	assert.equal(config.routes, undefined);
+	assert.equal(config.route, undefined);
 });
