@@ -220,7 +220,9 @@ Made on 11 Oct 2026 in the XFour IT Limited Cloudflare account.
 - Name: `xfour.co.uk enquiry forms`
 - Mode: Managed
 - Hostnames: `xfour.co.uk`, `www.xfour.co.uk`, `x4-website.xfour.workers.dev`,
-  `x4-website-preview.xfour.workers.dev`
+  `x4-website-preview.xfour.workers.dev` (the Worker behind the last two was
+  deleted on 9 Dec 2026, XFO-2850; the hostnames can come off the widget
+  whenever someone is in there)
 - Site key: `0x4AAAAAAFT_mDl3N3uC7M63` — already in `wrangler.jsonc`, public by
   design
 
@@ -237,8 +239,7 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 Without it both forms answer 503 and show "call us instead", even with every
 Dynamics value in place.
 
-It is **not** set on the preview Worker (`x4-website-preview`), and must never
-be: see "Previewing it".
+It is **not** set on a Preview, and must never be: see "Previewing it".
 
 ---
 
@@ -394,15 +395,15 @@ preview URL to force reporting on.
 
 ## Previewing it
 
-> **Changed on 27 Nov 2026 (XFO-1798).** The throwaway Worker described in the
-> first version of this section is gone, and so are the preview URLs of the
-> production Worker. This is how it works now. The README ("Previews") has the
-> rules and the addresses.
+> **Changed on 9 Dec 2026 (XFO-2850, XFO-2844).** The `x4-website-preview`
+> Worker is gone (one Worker per app). A pull request runs as a Worker Preview
+> of `x4-website`. The README ("Previews") has the rules and the addresses.
 
-Every branch push is built on the **`x4-website-preview`** Worker, which is the
-`preview` environment in `x4-website/wrangler.jsonc`. Open the link in the
-**Workers Builds: x4-website-preview** check on the pull request, then
-`/contact-us`.
+Every pull request is tested and then runs as a Preview of `x4-website`
+(`.github/workflows/worker-preview.yml`, `wrangler preview --name pr-<n>`).
+The **Preview** check leaves a comment on the pull request with the address,
+`https://pr-<n>.x4-website-previews.xfour.co.uk`. Sign in with your XFour email,
+then open `/contact-us`.
 
 What is real on it:
 
@@ -411,20 +412,22 @@ What is real on it:
 
 What is different:
 
-- **A preview submission cannot create a Lead.** The preview Worker has no
-  Dataverse vars, no `ENTRA_CLIENT_SECRET`, no `TURNSTILE_SECRET_KEY`, no retry
-  KV and no cron, and with `X4_PREVIEW` set the Worker answers
-  `503 not_configured` before it calls anything. The form shows its "call us
-  instead" message. Do not "fix" this by adding a secret to the preview Worker:
-  only www.xfour.co.uk may run code that has the CRM key.
-- Turnstile only draws on a hostname that is on the widget.
-  `x4-website-preview.xfour.workers.dev` is on it; a branch or version address
-  is not. It does not matter for a review, because the answer is 503 either
-  way.
-- Every response carries `X-Robots-Tag: noindex`, so a preview cannot show up
-  in search results next to the real site.
-- The production Worker refuses a post whose `Origin` is a `workers.dev`
-  address. Only the preview Worker accepts its own `.xfour.workers.dev` origin.
+- **A preview submission cannot create a Lead.** A Preview has only the
+  `previews` block of `wrangler.jsonc`: no Dataverse vars, no
+  `ENTRA_CLIENT_SECRET`, no `TURNSTILE_SECRET_KEY`, no retry KV and no cron.
+  With `APP_ENV` set to `preview` the Worker answers `503 not_configured` before
+  it calls anything. The form shows its "call us instead" message. Do not "fix"
+  this by adding a secret to a Preview: only www.xfour.co.uk may run code that
+  has the CRM key.
+- The Preview address is not on the Turnstile widget, so the form may not draw
+  its challenge. It does not matter for a review, because the answer is 503
+  either way.
+- It is behind Cloudflare Access. The Worker also answers 403 on `/api/*` to a
+  request with no valid Access token.
+- Every response the Worker makes carries `X-Robots-Tag: noindex`.
+- The production Worker refuses a post whose `Origin` is a `workers.dev` address
+  or the preview host. Only a Preview accepts an origin on
+  `x4-website-previews.xfour.co.uk`.
 
 To test the path into Dynamics end to end, use the unit tests (below) and the
 checks in "Testing it" against www.xfour.co.uk after the merge. There is no
