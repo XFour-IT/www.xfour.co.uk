@@ -20,6 +20,8 @@
  * redelivered or repeated retry run never creates the same Lead twice.
  */
 
+import { requirePreviewAccess, rejectWorkersDevHost } from './access.js';
+
 /** Journeys the form endpoint accepts, and the shape each one must have. */
 const JOURNEYS = {
 	dynamics: {
@@ -58,29 +60,31 @@ const COMMON_FIELDS = [
 const ALLOWED_ORIGIN_HOSTS = ['www.xfour.co.uk', 'xfour.co.uk', 'localhost', '127.0.0.1'];
 
 /**
- * Previews are served by a separate Worker, `x4-website-preview` (the
- * `preview` environment in wrangler.jsonc), on the account's own workers.dev
- * subdomain, which is `xfour` (XFO-1798). Each branch push gets its own
- * hostname there with a prefix that changes every time, so the suffix is
- * matched instead of listing hostnames. Nobody else can create a host under
- * it, because the subdomain is ours.
+ * Previews are Worker Previews of this same Worker (XFO-2850): `wrangler
+ * preview --name pr-<n>` serves a pull request on
+ * `pr-<n>.x4-website-previews.xfour.co.uk`, a preview-only custom domain
+ * behind Cloudflare Access. `preview_urls` stays off, so there is no workers.dev
+ * address. Each PR has its own host, so the suffix is matched instead of
+ * listing hostnames. Only Cloudflare creates a host under that domain.
  *
- * Only the preview Worker accepts this suffix. The production Worker has no
- * workers.dev address any more, so a post to www.xfour.co.uk that claims to
- * come from one is a cross-site post like any other.
+ * Only a Preview accepts this suffix. A post to www.xfour.co.uk that claims
+ * to come from it is a cross-site post like any other.
  */
-const PREVIEW_ORIGIN_SUFFIX = '.xfour.workers.dev';
+const PREVIEW_HOST = 'x4-website-previews.xfour.co.uk';
 
 /**
- * True on the preview Worker only. wrangler.jsonc sets X4_PREVIEW to "1" in
- * the `preview` environment and nowhere else. A preview:
+ * True on a Preview only. The `previews` block in wrangler.jsonc sets APP_ENV
+ * to "preview", and the top-level (production) vars set "production". A
+ * Preview:
+ *   - needs a valid Cloudflare Access token on every request that reaches the
+ *     Worker (src/access.js);
  *   - tells search engines to keep out, on every response;
- *   - never talks to Dynamics — the enquiry endpoint answers 503 and the cron
+ *   - never talks to Dynamics. The enquiry endpoint answers 503 and the cron
  *     handler does nothing, even if somebody binds a secret or the retry KV
- *     to the preview Worker by mistake.
+ *     to a Preview by mistake.
  */
 function isPreview(env) {
-	return str(env.X4_PREVIEW) === '1';
+	return str(env.APP_ENV) === 'preview';
 }
 
 /** A copy of `response` that search engines must not index. */
@@ -92,7 +96,10 @@ function noindex(response) {
 
 export default {
 	async fetch(request, env, ctx) {
-		const response = await route(request, env, ctx);
+		// Production: 404 on any workers.dev host. Preview: 403 without a valid
+		// Cloudflare Access token. Both come before any route (src/access.js).
+		const refused = rejectWorkersDevHost(request, env) ?? (await requirePreviewAccess(request, env));
+		const response = refused ?? (await route(request, env, ctx));
 		return isPreview(env) ? noindex(response) : response;
 	},
 
@@ -325,7 +332,7 @@ function originAllowed(request, env) {
 	try {
 		const host = new URL(origin).hostname;
 		if (ALLOWED_ORIGIN_HOSTS.includes(host)) return true;
-		return isPreview(env) && host.endsWith(PREVIEW_ORIGIN_SUFFIX);
+		return isPreview(env) && (host === PREVIEW_HOST || host.endsWith(`.${PREVIEW_HOST}`));
 	} catch {
 		return false;
 	}

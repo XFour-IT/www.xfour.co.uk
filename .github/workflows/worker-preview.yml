@@ -1,0 +1,89 @@
+name: Worker Preview
+
+# One Worker per app (XFO-2850, XFO-2844). Each pull request from THIS repo is
+# tested (`npm test` builds the site and runs the Worker and config tests), then
+# runs as a Preview of x4-website (`wrangler preview --name pr-<n>`): its own
+# code and URL, the `previews` block of x4-website/wrangler.jsonc and nothing
+# else, on https://pr-<n>.x4-website-previews.xfour.co.uk behind Cloudflare
+# Access. It is deleted when the PR closes. Never for a fork PR: a fork gets no
+# token. This workflow never deploys production: the live site is deployed by
+# Cloudflare Workers Builds when a PR merges to main. The steps are in
+# x4-website/scripts/worker-preview.sh.
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+
+concurrency:
+  group: worker-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Preview
+    if: >-
+      github.event.action != 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: preview # CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+    permissions:
+      contents: read
+      pull-requests: write # the comment with the URL
+    defaults:
+      run:
+        working-directory: x4-website
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: x4-website/package-lock.json
+      - run: npm ci
+      - name: Test (builds the site, then runs the Worker and Wrangler config tests)
+        run: npm test
+      - name: Preview
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/worker-preview.sh up
+
+  cleanup:
+    name: Delete the Preview
+    if: >-
+      github.event.action == 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: preview
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: x4-website
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: x4-website/package-lock.json
+      - run: npm ci
+      - name: Delete the Preview
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash scripts/worker-preview.sh down
