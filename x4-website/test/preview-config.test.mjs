@@ -98,3 +98,14 @@ test('the Worker file lists both custom domains, so a deploy never removes one',
 	);
 	assert.equal(config.route, undefined);
 });
+
+test('the preview host is preview-only: enabled false, previews_enabled true (XFO-3965)', () => {
+	const route = config.routes.find((r) => r.pattern === 'x4-website-previews.xfour.co.uk');
+	assert.ok(route, 'the preview host must be in routes, or a deploy removes it');
+	assert.equal(route.custom_domain, true);
+	assert.equal(route.enabled, false, 'enabled must be false, or the host serves production');
+	assert.equal(route.previews_enabled, true, 'previews_enabled must be true, or Previews have no URL');
+	const live = config.routes.find((r) => r.pattern === 'www.xfour.co.uk');
+	assert.equal(live.previews_enabled, undefined, 'www.xfour.co.uk must not serve Previews');
+	assert.notEqual(live.enabled, false, 'www.xfour.co.uk must stay enabled');
+});
