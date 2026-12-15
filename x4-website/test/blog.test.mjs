@@ -40,6 +40,7 @@ const EXISTING_PAGES = [
 // this branch, XFO-1212), then A1 (15 November), then B1 (1 November,
 // merged via XFO-115).
 const PUBLISHED_POSTS = [
+	'/blog/who-owns-your-dynamics-365-environment',
 	'/blog/dynamics-365-business-central-vs-sales',
 	'/blog/it-support-cost-per-user-per-month',
 	'/blog/dynamics-365-cost-small-business',
