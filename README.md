@@ -135,7 +135,7 @@ starter and copy it again.
 | Command (in `x4-website/`) | What it does | When it runs |
 | --- | --- | --- |
 | `npm run worker:check` | Reads `wrangler.jsonc` and `worker-required.json`. Fails when `workers_dev` or `preview_urls` is missing or wrong, the custom domain is missing, or a secret or var name is not listed. Needs no token. | Every pull request and every push to `main` (`.github/workflows/worker-check.yml`) |
-| `npm run worker:verify` | Reads the live Worker back from Cloudflare: `workers.dev` and preview URLs, and the required names. Exit 0 means Cloudflare has what the config says. Needs `CLOUDFLARE_API_TOKEN` (Workers Scripts Read) and the account id. | After a deploy |
+| `npm run worker:verify` | Reads the live Worker back from Cloudflare: `workers.dev` and preview URLs, and the required names. Exit 0 means Cloudflare has what the config says. Needs `CLOUDFLARE_API_TOKEN` (Workers Scripts Read); the account id is `account_id` in `wrangler.jsonc`. In an agent run, run this command through the `with-secret.sh` helper (secret-hygiene skill). | After a deploy |
 
 `secrets.required` in `wrangler.jsonc` lists the secrets (names only) and
 `worker-required.json` lists the plain vars. When the Worker reads a new

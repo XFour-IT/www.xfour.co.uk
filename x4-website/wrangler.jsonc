@@ -6,6 +6,8 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "x4-website",
 	"compatibility_date": "2025-05-06",
+	// The XFour Cloudflare account. An id, not a secret.
+	"account_id": "610ceaae006298b44c696b51432e2b32",
 	/**
 	 * This Worker holds the production CRM key, so it answers on
 	 * www.xfour.co.uk and nowhere else (XFO-1798). Both must stay false:
