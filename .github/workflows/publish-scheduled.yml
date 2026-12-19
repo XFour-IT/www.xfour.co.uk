@@ -1,0 +1,167 @@
+name: Publish scheduled post
+
+# One-time publish of blog post #5, "Who owns your Dynamics 365 environment?"
+# (PR #63, XFO-3955, publish date 1 Jan 2027). XFO-4182. No LLM: it replaces the
+# date-gate task and routine that woke two agents just to merge one PR.
+#
+# On 1 Jan 2027 at 09:00 UTC the job checks the date and PR #63, squash-merges
+# it, waits for Workers Builds to deploy, then checks the live page, the
+# sitemap and the RSS feed. When all three pass it disables this workflow, so
+# the yearly cron never fires again. Delete this file afterwards.
+#
+# Any failure calls the routine "Blog post #5 publish failed (XFO-3955)" with a
+# bearer webhook, which wakes Wren. A merge that branch protection refuses is a
+# failure too. A dry run (default for a manual dispatch) merges nothing and
+# calls nothing; it logs what it would do.
+#
+# Runner: GitHub-hosted. The job needs a write token and one secret; the runner
+# guard (XFO-1911) lets a self-hosted job hold neither.
+
+on:
+  schedule:
+    - cron: "0 9 1 1 *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Log only: skip the date gate, merge nothing, call no webhook"
+        type: boolean
+        default: true
+      test_alert:
+        description: "Only fire the failure webhook once, to prove it reaches Wren"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write        # merge the PR
+  pull-requests: write   # merge the PR
+  actions: write         # disable this workflow when done
+
+concurrency:
+  group: publish-scheduled
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR_NUMBER: "63"
+      PUBLISH_FROM: "2027-01-01"
+      SITE: https://www.xfour.co.uk
+      SLUG: who-owns-your-dynamics-365-environment
+      TITLE_PART: Who owns your Dynamics 365 environment
+      DRY_RUN: ${{ inputs.dry_run }}
+      TEST_ALERT: ${{ inputs.test_alert }}
+      WEBHOOK_URL: https://clip.xfour.co.uk/api/routine-triggers/public/ab1deb5d69f2d506189d59de/fire
+    steps:
+      - name: Gate, merge and check the live site
+        id: publish
+        if: env.TEST_ALERT != 'true'
+        run: |
+          set -euo pipefail
+          dry=false; [ "${DRY_RUN:-}" = "true" ] && dry=true
+
+          # 1. Date gate. A dry run reports it and carries on.
+          today=$(date -u +%F)
+          if [[ "$today" < "$PUBLISH_FROM" ]]; then
+            echo "Date gate: today $today is before $PUBLISH_FROM."
+            if $dry; then
+              echo "DRY RUN: carrying on past the date gate."
+            else
+              echo "Nothing to do. The post goes live on $PUBLISH_FROM, not before."
+              exit 0
+            fi
+          fi
+
+          # 2. PR state. GitHub works out mergeable_state lazily, so ask a few times.
+          for i in 1 2 3 4 5 6; do
+            pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+            ms=$(jq -r .mergeable_state <<<"$pr")
+            [ "$ms" != "unknown" ] && break
+            sleep 10
+          done
+          state=$(jq -r .state <<<"$pr"); merged=$(jq -r .merged <<<"$pr")
+          sha=$(jq -r .head.sha <<<"$pr"); base=$(jq -r .base.ref <<<"$pr")
+          echo "PR #$PR_NUMBER: state=$state merged=$merged base=$base head=$sha mergeable_state=$ms"
+
+          if [ "$merged" = "true" ]; then
+            echo "PR #$PR_NUMBER is already merged: skipping the merge, running the live checks."
+          elif [ "$state" != "open" ]; then
+            echo "::error::PR #$PR_NUMBER is $state and not merged. The post will not publish."
+            exit 1
+          else
+            # 3. Merge. mergeable_state "clean" = required checks green and no
+            # conflict, so branch protection will accept it. Pinning the head SHA
+            # means nothing pushed after this check can ride along.
+            if [ "$ms" != "clean" ]; then
+              echo "::error::PR #$PR_NUMBER is not mergeable (mergeable_state=$ms)."
+              exit 1
+            fi
+            if $dry; then
+              echo "DRY RUN: would merge #$PR_NUMBER (squash, head $sha) into $base. Nothing merged."
+            else
+              gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=squash -f sha="$sha" --jq '"Merged #'"$PR_NUMBER"': "+.sha'
+            fi
+          fi
+
+          # 4. Live checks: page, sitemap, RSS. Workers Builds deploys on push,
+          # so allow up to 30 minutes (60 tries, 30 s apart).
+          check_live() {
+            local slug=$1 title=$2 page code sm rss loc
+            code=$(curl -s -o /tmp/page.html -w '%{http_code}' "$SITE/blog/$slug?cb=$RANDOM") || code=000
+            if [ "$code" != "200" ] || ! grep -q "$title" /tmp/page.html; then
+              echo "  page: HTTP $code, title found: no"; return 1
+            fi
+            sm=no
+            for loc in $(curl -fsS "$SITE/sitemap-index.xml?cb=$RANDOM" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g'); do
+              if curl -fsS "$loc?cb=$RANDOM" | grep -q "<loc>$SITE/blog/$slug/\?</loc>"; then sm=yes; fi
+            done
+            rss=no
+            curl -fsS "$SITE/blog/rss.xml?cb=$RANDOM" | grep -q "<link>$SITE/blog/$slug/\?</link>" && rss=yes
+            echo "  page: HTTP $code, title found: yes; sitemap: $sm; rss: $rss"
+            [ "$sm" = yes ] && [ "$rss" = yes ]
+          }
+          if $dry; then
+            # The post is not live yet. Run the same checker against a post that is,
+            # so the dry run proves the checks work.
+            echo "DRY RUN: would wait up to 30 min for $SITE/blog/$SLUG, then check sitemap and RSS."
+            echo "DRY RUN: proving the checker on a live post (managed-it-or-in-house-it):"
+            check_live managed-it-or-in-house-it "Managed IT" || { echo "::error::The live checker failed on a known live post."; exit 1; }
+            echo "DRY RUN: would then disable this workflow. Done, nothing changed."
+            exit 0
+          fi
+          ok=no
+          for i in $(seq 1 60); do
+            echo "Live check $i/60:"
+            if check_live "$SLUG" "$TITLE_PART"; then ok=yes; break; fi
+            sleep 30
+          done
+          if [ "$ok" != yes ]; then
+            echo "::error::The post is not fully live after 30 minutes: $SITE/blog/$SLUG"
+            exit 1
+          fi
+          echo "Live: $SITE/blog/$SLUG (page, sitemap and RSS all pass)."
+
+          # 5. One-time job done: stop the yearly cron.
+          gh workflow disable publish-scheduled.yml --repo "$REPO"
+          echo "Disabled publish-scheduled.yml. Delete the file in a follow-up."
+
+      - name: Call the failure routine
+        if: ${{ env.TEST_ALERT == 'true' || (failure() && env.DRY_RUN != 'true') }}
+        env:
+          WEBHOOK_TOKEN: ${{ secrets.PAPERCLIP_PUBLISH_ALERT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          event=publish_failed; [ "$TEST_ALERT" = "true" ] && event=test
+          body=$(jq -cn --arg event "$event" --arg run "$RUN_URL" --arg pr "$PR_NUMBER" --arg site "$SITE/blog/$SLUG" \
+            '{event: $event, run: $run, pr: $pr, url: $site, source: "www.xfour.co.uk/publish-scheduled"}')
+          # Only a 2xx counts. A 302 is Cloudflare Access sending us to its
+          # login page: the routine did not run (XFO-4117).
+          code=$(curl -sS --max-redirs 0 -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $WEBHOOK_TOKEN" -H "Content-Type: application/json" \
+            -d "$body" "$WEBHOOK_URL")
+          echo "Webhook HTTP $code"
+          case "$code" in 2??) ;; *) echo "::error::Routine webhook returned HTTP $code, not 2xx: Wren was not woken."; exit 1 ;; esac
