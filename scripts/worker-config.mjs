@@ -286,13 +286,11 @@ const WORKER_NAME = /^[a-z0-9_][a-z0-9_-]*$/;
  * is 32 lowercase hexadecimal characters, and that is the rule here.
  */
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
-/** What to say when `CLOUDFLARE_API_TOKEN` is not set (XFO-4165). The token is an `access`
- * secret: an agent run never has it in the shell, it gets it for one command from the helper
- * (secret-hygiene skill; `<key>` is the `key` column of `GET /api/agents/me/secrets`). */
+/** What to say when `CLOUDFLARE_API_TOKEN` is not set. In an agent run the token is
+ * not in the shell: the command runs through the `with-secret.sh` helper (secret-hygiene skill). */
 const tokenNotSet = (command) =>
-  'CLOUDFLARE_API_TOKEN is not set. In an agent run, give it to this command only:\n  ' +
-  'bash /paperclip/instances/default/skills/c7593891-3832-4d3f-847f-3225820beb3e/secret-hygiene/scripts/with-secret.sh ' +
-  `CLOUDFLARE_API_TOKEN=<key> -- ${command}\n` +
+  'CLOUDFLARE_API_TOKEN is not set. In an agent run, run this command through the ' +
+  `with-secret.sh helper (secret-hygiene skill): ${command}\n` +
   'Elsewhere, set it in the environment.';
 // Tables (TOML) or keys (JSON) whose `id` names a data store.
 const ID_TABLES = new Set(['kv_namespaces', 'hyperdrive']);

@@ -185,18 +185,10 @@ npm run worker:verify -- --previews         # needs CLOUDFLARE_API_TOKEN
 npm run worker:verify -- --previews --print # the request, no network
 ```
 
-**In an agent run** `CLOUDFLARE_API_TOKEN` is not in the shell: it is an `access` secret
-([XFO-4135](/XFO/issues/XFO-4135)). Give it to the one command with the helper, where
-`<key>` is the `key` column of `GET /api/agents/me/secrets`:
-
-```sh
-bash /paperclip/instances/default/skills/c7593891-3832-4d3f-847f-3225820beb3e/secret-hygiene/scripts/with-secret.sh \
-  CLOUDFLARE_API_TOKEN=<key> -- npm run worker:verify -- --previews
-```
-
-The same goes for any `wrangler` command or Cloudflare API call you make. Never `curl` a
-secret's `/value` yourself. The account id is not a secret: it is `account_id` in the Worker
-config. CI is unchanged (GitHub Actions secrets).
+**In an agent run** `CLOUDFLARE_API_TOKEN` is not in the shell. Run this command through the
+`with-secret.sh` helper (secret-hygiene skill), which gives the token to that one command. The
+same goes for any `wrangler` command or Cloudflare API call you make. The account id is not a
+secret: it is `account_id` in the Worker config. CI is unchanged (GitHub Actions secrets).
 
 It reads `GET /accounts/{account}/workers/scripts/{name}/subdomain`, which
 must say `enabled = false` and `previews_enabled = false`, and
