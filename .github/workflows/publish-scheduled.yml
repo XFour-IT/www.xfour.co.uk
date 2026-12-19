@@ -4,7 +4,7 @@ name: Publish scheduled post
 # (PR #63, XFO-3955, publish date 1 Jan 2027). XFO-4182. No LLM: it replaces the
 # date-gate task and routine that woke two agents just to merge one PR.
 #
-# On 1 Jan 2027 at 09:00 UTC the job checks the date and PR #63, squash-merges
+# On 1 Jan 2027 at 09:17 UTC (second slot 12:17 in case GitHub drops the first) the job checks the date and PR #63, squash-merges
 # it, waits for Workers Builds to deploy, then checks the live page, the
 # sitemap and the RSS feed. When all three pass it disables this workflow, so
 # the yearly cron never fires again. Delete this file afterwards.
@@ -19,7 +19,7 @@ name: Publish scheduled post
 
 on:
   schedule:
-    - cron: "0 9 1 1 *"
+    - cron: "17 9,12 1 1 *"
   workflow_dispatch:
     inputs:
       dry_run:
