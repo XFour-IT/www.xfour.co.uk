@@ -286,6 +286,14 @@ const WORKER_NAME = /^[a-z0-9_][a-z0-9_-]*$/;
  * is 32 lowercase hexadecimal characters, and that is the rule here.
  */
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
+/** What to say when `CLOUDFLARE_API_TOKEN` is not set (XFO-4165). The token is an `access`
+ * secret: an agent run never has it in the shell, it gets it for one command from the helper
+ * (secret-hygiene skill; `<key>` is the `key` column of `GET /api/agents/me/secrets`). */
+const tokenNotSet = (command) =>
+  'CLOUDFLARE_API_TOKEN is not set. In an agent run, give it to this command only:\n  ' +
+  'bash /paperclip/instances/default/skills/c7593891-3832-4d3f-847f-3225820beb3e/secret-hygiene/scripts/with-secret.sh ' +
+  `CLOUDFLARE_API_TOKEN=<key> -- ${command}\n` +
+  'Elsewhere, set it in the environment.';
 // Tables (TOML) or keys (JSON) whose `id` names a data store.
 const ID_TABLES = new Set(['kv_namespaces', 'hyperdrive']);
 // Every table or key that binds a data store, with an id or without one.
@@ -3078,7 +3086,7 @@ async function runVerifyPreviews(file, workers, previews, args) {
       `Cannot read the Previews of ${worker.name} back: ` +
         (token
           ? 'no account id (CLOUDFLARE_ACCOUNT_ID or `account_id` in the config).'
-          : 'CLOUDFLARE_API_TOKEN is not set.') +
+          : tokenNotSet('npm run worker:verify -- --previews')) +
         `\nThe release stops here. With no token, read it through the Cloudflare connector:\n  ${requests}`,
     );
     return 2;
@@ -3260,7 +3268,7 @@ async function runVerify(root, args) {
       `Cannot read ${worker.name} back: ` +
         (token
           ? 'no account id (CLOUDFLARE_ACCOUNT_ID or `account_id` in the config).'
-          : 'CLOUDFLARE_API_TOKEN is not set.') +
+          : tokenNotSet('npm run worker:verify')) +
         '\nThe release stops here. With no token, read it through the Cloudflare connector:' +
         `\n  ${requests.replaceAll('\n', '\n  ')}`,
     );

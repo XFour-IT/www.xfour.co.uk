@@ -185,6 +185,19 @@ npm run worker:verify -- --previews         # needs CLOUDFLARE_API_TOKEN
 npm run worker:verify -- --previews --print # the request, no network
 ```
 
+**In an agent run** `CLOUDFLARE_API_TOKEN` is not in the shell: it is an `access` secret
+([XFO-4135](/XFO/issues/XFO-4135)). Give it to the one command with the helper, where
+`<key>` is the `key` column of `GET /api/agents/me/secrets`:
+
+```sh
+bash /paperclip/instances/default/skills/c7593891-3832-4d3f-847f-3225820beb3e/secret-hygiene/scripts/with-secret.sh \
+  CLOUDFLARE_API_TOKEN=<key> -- npm run worker:verify -- --previews
+```
+
+The same goes for any `wrangler` command or Cloudflare API call you make. Never `curl` a
+secret's `/value` yourself. The account id is not a secret: it is `account_id` in the Worker
+config. CI is unchanged (GitHub Actions secrets).
+
 It reads `GET /accounts/{account}/workers/scripts/{name}/subdomain`, which
 must say `enabled = false` and `previews_enabled = false`, and
 `GET /accounts/{account}/workers/workers/{name}`
@@ -570,7 +583,8 @@ config. It also reads back the names in
 [Required settings](#required-settings). For a [preview Worker](#preview-workers) it reads the secrets
 list, which must be empty, and the deployed bindings, which must be static
 assets and plain vars only. It needs `CLOUDFLARE_API_TOKEN` (Workers Scripts Read is enough) and
-the account id from `CLOUDFLARE_ACCOUNT_ID` or `account_id` in the config.
+the account id from `CLOUDFLARE_ACCOUNT_ID` or `account_id` in the config (the Worker config
+has it; an agent run needs only the token, through the helper above).
 
 An account id is 32 hexadecimal characters (`0-9`, `a-f`, lowercase). It
 goes into the address of the read-back, so `worker:check` fails any other
