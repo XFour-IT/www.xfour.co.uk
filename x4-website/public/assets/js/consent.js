@@ -130,6 +130,10 @@
             el.id = CHAT.id;
             el.src = src;
             el.async = true;
+            /* Without this, a browser hides any error thrown inside the
+               widget as a bare "Script error." with no message or stack.
+               Microsoft's CDN sends Access-Control-Allow-Origin: *. */
+            el.crossOrigin = 'anonymous';
             Object.keys(CHAT.attrs).forEach(function (key) {
                 el.setAttribute(key, CHAT.attrs[key]);
             });

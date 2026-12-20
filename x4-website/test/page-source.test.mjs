@@ -107,3 +107,25 @@ test('the privacy policy retention decisions are still written down, in the fron
     assert.match(notes, /11 October 2026 \(XFO-47\)/, 'the date the retention periods were confirmed is lost');
     assert.match(notes, /criterion rather than a number/, 'the reason website measurement has no fixed period is lost');
 });
+
+/*
+ * XFO-4211: a third-party script loaded without crossorigin makes the browser
+ * report any error it throws as a bare "Script error." with no message or
+ * stack, which PostHog cannot act on. Every third-party <script src> must
+ * carry crossorigin (the CDNs we use send Access-Control-Allow-Origin: *).
+ */
+// cdn.statuspage.io sends no CORS header, so crossorigin would block it
+// (maintenance page only).
+const NO_CORS_HOST = 'https://cdn.statuspage.io/';
+
+test('every third-party script tag carries crossorigin', () => {
+    const missing = [];
+    for (const file of htmlFiles(DIST)) {
+        const html = readFileSync(file, 'utf8');
+        for (const tag of html.match(/<script\b[^>]*>/g) || []) {
+            const src = tag.match(/\bsrc="(https?:\/\/[^"]+)"/);
+            if (src && !src[1].startsWith(NO_CORS_HOST) && !/\bcrossorigin\b/i.test(tag)) missing.push(relative(DIST, file) + ': ' + src[1]);
+        }
+    }
+    assert.deepEqual([...new Set(missing)], []);
+});

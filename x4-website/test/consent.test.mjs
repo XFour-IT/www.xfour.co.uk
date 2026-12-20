@@ -67,6 +67,7 @@ test('Accept stores consent and loads the chat with the right Microsoft config',
         'https://m-c38508aa-cd24-ef11-8407-0022481a27a4.uk.omnichannelengagementhub.com'
     );
     assert.equal(dom.banner(), null, 'the banner should go away once answered');
+    assert.equal(chat.crossOrigin, 'anonymous', 'cross-origin errors must carry a message, not "Script error."');
 });
 
 test('Reject stores a refusal, loads no chat, and also stops measurement', () => {
