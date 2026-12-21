@@ -729,18 +729,25 @@ test('a Dataverse failure sends a signed alert with the enquiry ID and nothing e
 	assert.equal(alert.init.headers['X-Paperclip-Signature'], await hmacHex(ALERT_SECRET, `${ts}.${raw}`));
 });
 
-test('a failed scheduled retry alerts with the same enquiry ID and no form data', async () => {
+test('a failed scheduled retry alerts on the 6th, 36th and 144th failure, with the same enquiry ID and no form data', async () => {
 	const kv = createFakeKV();
 	const env = { ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, ...ALERT_ENV };
 	await post(VALID_MANAGED_IT, env, { dataverse: { status: 500 } });
 	const [key] = (await kv.list({ prefix: 'enquiry:' })).keys.map((k) => k.name);
 
-	const { calls, fetchImpl } = stubOutboundFetch({ dataverse: { status: 500 } });
-	await withStubbedFetch(fetchImpl, () => worker.scheduled({}, env, {}));
+	const alertedAfter = [];
+	for (let n = 1; n <= 144; n += 1) {
+		const { calls, fetchImpl } = stubOutboundFetch({ dataverse: { status: 500 } });
+		await withStubbedFetch(fetchImpl, () => worker.scheduled({}, env, {}));
+		const alert = calls.find((c) => c.url === ALERT_URL);
+		if (!alert) continue;
+		alertedAfter.push(n);
+		const raw = alert.init.body;
+		assert.equal(JSON.parse(raw).enquiryId, key.slice('enquiry:'.length));
+		assertNoPersonalData(raw);
+	}
 
-	const raw = calls.find((c) => c.url === ALERT_URL).init.body;
-	assert.equal(JSON.parse(raw).enquiryId, key.slice('enquiry:'.length));
-	assertNoPersonalData(raw);
+	assert.deepEqual(alertedAfter, [6, 36, 144]);
 });
 
 test('a not-configured enquiry alerts too, with a fresh ID and no form data', async () => {
@@ -762,18 +769,6 @@ test('no alert URL or no signing secret means no alert call, same as today', asy
 		const { calls } = await post(VALID_DYNAMICS, { ...CONFIGURED_ENV, ...extra }, { dataverse: { status: 500 } });
 		assert.equal(calls.filter((c) => c.url.startsWith('https://alerts.example')).length, 0);
 	}
-});
-
-test('the Access service-token headers go along only when both are set', async () => {
-	const both = { ...CONFIGURED_ENV, ...ALERT_ENV, CF_ACCESS_CLIENT_ID: 'id', CF_ACCESS_CLIENT_SECRET: 'secret' };
-	const one = { ...CONFIGURED_ENV, ...ALERT_ENV, CF_ACCESS_CLIENT_ID: 'id' };
-
-	const withBoth = (await post(VALID_DYNAMICS, both, { dataverse: { status: 500 } })).calls.find((c) => c.url === ALERT_URL);
-	assert.equal(withBoth.init.headers['CF-Access-Client-Id'], 'id');
-	assert.equal(withBoth.init.headers['CF-Access-Client-Secret'], 'secret');
-
-	const withOne = (await post(VALID_DYNAMICS, one, { dataverse: { status: 500 } })).calls.find((c) => c.url === ALERT_URL);
-	assert.equal(withOne.init.headers['CF-Access-Client-Id'], undefined);
 });
 
 test('an alert endpoint that cannot be reached does not turn a reported failure into a 500', async () => {

@@ -221,6 +221,9 @@ async function handleEnquiry(request, env, ctx) {
 /* -------------------------------------------------------------------------- */
 
 const RETRY_KEY_PREFIX = 'enquiry:';
+// Failed retry counts that send an alert: the 6th, 36th and 144th (10-minute
+// runs: about 1 hour, 6 hours, 1 day). Every failure is still logged.
+const RETRY_ALERT_ATTEMPTS = new Set([6, 36, 144]);
 
 function retryKey(submissionId) {
 	return `${RETRY_KEY_PREFIX}${submissionId}`;
@@ -280,7 +283,14 @@ async function retryPendingEnquiries(env) {
 			record.attempts += 1;
 			record.lastFailedAt = new Date().toISOString();
 			await env.ENQUIRY_RETRY_KV.put(name, JSON.stringify(record));
-			await reportDataverseFailure(env, result, name.slice(RETRY_KEY_PREFIX.length));
+			// The inline attempt already alerted. A retry alerts only on a few
+			// attempts (about 1 hour, 6 hours and 1 day of failing at 10 minutes
+			// each), so one Dataverse outage does not open a task every 10 minutes.
+			if (RETRY_ALERT_ATTEMPTS.has(record.attempts)) {
+				await reportDataverseFailure(env, result, name.slice(RETRY_KEY_PREFIX.length));
+			} else {
+				console.error('enquiry_dataverse_failed', result.status, result.detail);
+			}
 		}
 		cursor = page.list_complete ? undefined : page.cursor;
 	} while (cursor);
@@ -314,9 +324,7 @@ async function reportEvent(env, event, enquiryId, httpStatus) {
  * POSTs the alert to ALERT_WEBHOOK_URL, the fire URL of the Paperclip routine
  * "x4-website enquiry failed", signed the way Paperclip checks it: hex
  * HMAC-SHA256 of `${unixSeconds}.${rawBody}` with ALERT_WEBHOOK_SECRET, sent as
- * X-Paperclip-Signature and X-Paperclip-Timestamp. Paperclip sits behind
- * Cloudflare Access, so when CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET
- * are set they go along as the Access service-token headers.
+ * X-Paperclip-Signature and X-Paperclip-Timestamp.
  *
  * Not configured is not an error (the line is still in the Worker log), and a
  * failure sending the alert itself must never fail the enquiry: this function
@@ -337,17 +345,11 @@ async function sendAlert(env, payload) {
 			'X-Paperclip-Timestamp': timestamp,
 			'X-Paperclip-Signature': await hmacSha256Hex(secret, `${timestamp}.${body}`),
 		};
-		const accessId = str(env.CF_ACCESS_CLIENT_ID);
-		const accessSecret = str(env.CF_ACCESS_CLIENT_SECRET);
-		if (accessId && accessSecret) {
-			headers['CF-Access-Client-Id'] = accessId;
-			headers['CF-Access-Client-Secret'] = accessSecret;
-		}
 		const res = await fetch(url, {
 			method: 'POST',
 			headers,
 			body,
-			redirect: 'manual', // an Access login redirect is a failure, not a page to follow
+			redirect: 'manual', // a redirect is a failure, not a page to follow
 			signal: AbortSignal.timeout(5000),
 		});
 		if (!res.ok) console.error('enquiry_alert_failed', res.status);

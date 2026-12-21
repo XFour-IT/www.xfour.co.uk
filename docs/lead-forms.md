@@ -504,7 +504,7 @@ The body is exactly this, and nothing else:
 
 | Event | When | `enquiryId` | `httpStatus` |
 | --- | --- | --- | --- |
-| `enquiry_dataverse_failed` | The Dataverse create failed, inline or in a 10-minute retry. | The KV key without `enquiry:` | Dataverse's status, `0` = no answer |
+| `enquiry_dataverse_failed` | The Dataverse create failed inline, and again on the 6th, 36th and 144th retry (about 1 hour, 6 hours, 1 day; every failure is in the Worker log). | The KV key without `enquiry:` | Dataverse's status, `0` = no answer |
 | `enquiry_not_configured` | A valid enquiry arrived while a Dataverse setting is blank. | A fresh UUID that names the alert only | `503` |
 
 The alert never holds the visitor's name, email, phone, company, message or
@@ -520,7 +520,6 @@ Worker secrets (set in Cloudflare, never in git; check by name with
 | --- | --- |
 | `ALERT_WEBHOOK_URL` | The fire URL of the routine's webhook trigger. |
 | `ALERT_WEBHOOK_SECRET` | The trigger's signing secret. |
-| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | Optional. A Cloudflare Access service token, sent as `CF-Access-Client-*` headers only when both are set. |
 
 Signing: hex HMAC-SHA256 of `<unix seconds>.<raw body>` with
 `ALERT_WEBHOOK_SECRET`, sent as `X-Paperclip-Signature` and
