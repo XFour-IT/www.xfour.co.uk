@@ -83,6 +83,9 @@ function stubOutboundFetch({ turnstile = true, dataverse = { status: 204 } } = {
 		if (url === 'https://alerts.example/webhook') {
 			return new Response(null, { status: 200 });
 		}
+		if (url === 'https://alerts.example/refused') {
+			return new Response('login', { status: 302 }); // what an Access refusal looks like
+		}
 		if (url === 'https://alerts.example/unreachable') {
 			throw new Error('getaddrinfo ENOTFOUND alerts.example');
 		}
@@ -679,25 +682,106 @@ test('without an ENQUIRY_RETRY_KV binding, the enquiry endpoint still works as b
 /* Alerting (XFO-72)                                                         */
 /* -------------------------------------------------------------------------- */
 
-test('a Dataverse failure posts to the alert webhook when one is configured', async () => {
-	const env = { ...CONFIGURED_ENV, ALERT_WEBHOOK_URL: 'https://alerts.example/webhook' };
+const ALERT_URL = 'https://alerts.example/webhook';
+const ALERT_SECRET = 'alert-signing-secret';
+const ALERT_ENV = { ALERT_WEBHOOK_URL: ALERT_URL, ALERT_WEBHOOK_SECRET: ALERT_SECRET };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+async function hmacHex(secret, message) {
+	const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+	const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+	return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Asserts that no value the visitor typed, and no Dataverse error text, is in the alert body. */
+function assertNoPersonalData(rawBody) {
+	for (const form of [VALID_DYNAMICS, VALID_MANAGED_IT]) {
+		for (const [field, value] of Object.entries(form)) {
+			if (value.length < 8) continue; // short values ('2', '24/7') would match by chance
+			assert.ok(!rawBody.includes(value), `alert must not contain "${value}"`);
+		}
+	}
+	assert.ok(!rawBody.includes('dataverse said no'), 'alert must not carry the Dataverse error text');
+	assert.deepEqual(Object.keys(JSON.parse(rawBody)).sort(), ['at', 'enquiryId', 'event', 'httpStatus']);
+}
+
+test('a Dataverse failure sends a signed alert with the enquiry ID and nothing else (XFO-3183)', async () => {
+	const kv = createFakeKV();
+	const env = { ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, ...ALERT_ENV };
 
 	const { calls } = await post(VALID_DYNAMICS, env, { dataverse: { status: 500 } });
 
-	const alert = calls.find((c) => c.url === 'https://alerts.example/webhook');
-	assert.ok(alert, 'expected a webhook post');
-	const payload = JSON.parse(alert.init.body);
-	assert.match(payload.text, /enquiry_dataverse_failed/);
-	assert.match(payload.text, /journey=dynamics/);
+	const alert = calls.find((c) => c.url === ALERT_URL);
+	assert.ok(alert, 'expected an alert post');
+	const raw = alert.init.body;
+	const payload = JSON.parse(raw);
+	const [key] = (await kv.list({ prefix: 'enquiry:' })).keys.map((k) => k.name);
+	assert.ok(key, 'the enquiry should be waiting in KV');
+	assert.equal(payload.event, 'enquiry_dataverse_failed');
+	assert.equal(payload.enquiryId, key.slice('enquiry:'.length), 'enquiryId is the KV key without its prefix');
+	assert.match(payload.enquiryId, UUID);
+	assert.match(payload.at, /^\d{4}-\d\d-\d\dT/);
+	assert.equal(payload.httpStatus, 500);
+	assertNoPersonalData(raw);
+
+	const ts = alert.init.headers['X-Paperclip-Timestamp'];
+	assert.match(ts, /^\d{10}$/);
+	assert.equal(alert.init.headers['X-Paperclip-Signature'], await hmacHex(ALERT_SECRET, `${ts}.${raw}`));
 });
 
-test('no ALERT_WEBHOOK_URL means no webhook call, same as today', async () => {
-	const { calls } = await post(VALID_DYNAMICS, CONFIGURED_ENV, { dataverse: { status: 500 } });
-	assert.equal(calls.filter((c) => c.url.startsWith('https://alerts.example')).length, 0);
+test('a failed scheduled retry alerts on the 6th, 36th and 144th failure, with the same enquiry ID and no form data', async () => {
+	const kv = createFakeKV();
+	const env = { ...CONFIGURED_ENV, ENQUIRY_RETRY_KV: kv, ...ALERT_ENV };
+	await post(VALID_MANAGED_IT, env, { dataverse: { status: 500 } });
+	const [key] = (await kv.list({ prefix: 'enquiry:' })).keys.map((k) => k.name);
+
+	const alertedAfter = [];
+	for (let n = 1; n <= 144; n += 1) {
+		const { calls, fetchImpl } = stubOutboundFetch({ dataverse: { status: 500 } });
+		await withStubbedFetch(fetchImpl, () => worker.scheduled({}, env, {}));
+		const alert = calls.find((c) => c.url === ALERT_URL);
+		if (!alert) continue;
+		alertedAfter.push(n);
+		const raw = alert.init.body;
+		assert.equal(JSON.parse(raw).enquiryId, key.slice('enquiry:'.length));
+		assertNoPersonalData(raw);
+	}
+
+	assert.deepEqual(alertedAfter, [6, 36, 144]);
 });
 
-test('a webhook that cannot be reached does not turn a reported failure into a 500', async () => {
-	const env = { ...CONFIGURED_ENV, ALERT_WEBHOOK_URL: 'https://alerts.example/unreachable' };
+test('a not-configured enquiry alerts too, with a fresh ID and no form data', async () => {
+	const env = { ...CONFIGURED_ENV, DATAVERSE_URL: '', ...ALERT_ENV };
+
+	const { status, calls } = await post(VALID_DYNAMICS, env);
+
+	assert.equal(status, 503);
+	const raw = calls.find((c) => c.url === ALERT_URL).init.body;
+	const payload = JSON.parse(raw);
+	assert.equal(payload.event, 'enquiry_not_configured');
+	assert.match(payload.enquiryId, UUID);
+	assert.equal(payload.httpStatus, 503);
+	assertNoPersonalData(raw);
+});
+
+test('no alert URL or no signing secret means no alert call, same as today', async () => {
+	for (const extra of [{}, { ALERT_WEBHOOK_URL: ALERT_URL }, { ALERT_WEBHOOK_SECRET: ALERT_SECRET }]) {
+		const { calls } = await post(VALID_DYNAMICS, { ...CONFIGURED_ENV, ...extra }, { dataverse: { status: 500 } });
+		assert.equal(calls.filter((c) => c.url.startsWith('https://alerts.example')).length, 0);
+	}
+});
+
+test('an alert endpoint that cannot be reached does not turn a reported failure into a 500', async () => {
+	const env = { ...CONFIGURED_ENV, ALERT_WEBHOOK_URL: 'https://alerts.example/unreachable', ALERT_WEBHOOK_SECRET: ALERT_SECRET };
+
+	const { status, body } = await post(VALID_DYNAMICS, env, { dataverse: { status: 500 } });
+
+	assert.equal(status, 502);
+	assert.equal(body.error, 'crm_unavailable');
+});
+
+test('an alert endpoint that answers an error does not change the visitor response', async () => {
+	const env = { ...CONFIGURED_ENV, ALERT_WEBHOOK_URL: 'https://alerts.example/refused', ALERT_WEBHOOK_SECRET: ALERT_SECRET };
 
 	const { status, body } = await post(VALID_DYNAMICS, env, { dataverse: { status: 500 } });
 

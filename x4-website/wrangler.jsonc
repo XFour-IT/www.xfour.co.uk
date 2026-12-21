@@ -40,7 +40,7 @@
 	// `wrangler deploy` when one is not set, and `npm run worker:verify` reads
 	// them back. Names only, never a value. They are set with `wrangler secret
 	// put` and never written to this file. `secrets` is not inherited by an
-	// environment. The optional ALERT_WEBHOOK_URL is not listed: a Worker
+	// environment. The optional ALERT_WEBHOOK_URL and ALERT_WEBHOOK_SECRET are not listed: a Worker
 	// without it is complete, and a listed name is a name a deploy must have.
 	"secrets": { "required": ["ENTRA_CLIENT_SECRET", "TURNSTILE_SECRET_KEY"], "preview": [] },
 	// The enquiry form endpoint (/api/*). Everything else is static.

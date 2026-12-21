@@ -189,6 +189,9 @@ async function handleEnquiry(request, env, ctx) {
 	const config = dataverseConfig(env);
 	if (!config.ok) {
 		console.error('enquiry_not_configured', config.missing.join(','));
+		// Nothing is stored in this case (no config, no retry), so there is no KV key.
+		// A fresh id: it names this alert only. The enquiry cannot be recovered.
+		await reportEvent(env, 'enquiry_not_configured', crypto.randomUUID(), 503);
 		return json({ ok: false, error: 'not_configured' }, 503);
 	}
 
@@ -202,7 +205,7 @@ async function handleEnquiry(request, env, ctx) {
 
 	const created = await createLead(config.value, lead, env);
 	if (!created.ok) {
-		await reportDataverseFailure(env, created, journeyKey);
+		await reportDataverseFailure(env, created, submissionId);
 		// The record stays in ENQUIRY_RETRY_KV. The Cron Trigger retries it, so
 		// the enquiry survives even though this request answers an error.
 		return json({ ok: false, error: 'crm_unavailable' }, 502);
@@ -218,6 +221,9 @@ async function handleEnquiry(request, env, ctx) {
 /* -------------------------------------------------------------------------- */
 
 const RETRY_KEY_PREFIX = 'enquiry:';
+// Failed retry counts that send an alert: the 6th, 36th and 144th (10-minute
+// runs: about 1 hour, 6 hours, 1 day). Every failure is still logged.
+const RETRY_ALERT_ATTEMPTS = new Set([6, 36, 144]);
 
 function retryKey(submissionId) {
 	return `${RETRY_KEY_PREFIX}${submissionId}`;
@@ -277,7 +283,14 @@ async function retryPendingEnquiries(env) {
 			record.attempts += 1;
 			record.lastFailedAt = new Date().toISOString();
 			await env.ENQUIRY_RETRY_KV.put(name, JSON.stringify(record));
-			await reportDataverseFailure(env, result, record.journeyKey);
+			// The inline attempt already alerted. A retry alerts only on a few
+			// attempts (about 1 hour, 6 hours and 1 day of failing at 10 minutes
+			// each), so one Dataverse outage does not open a task every 10 minutes.
+			if (RETRY_ALERT_ATTEMPTS.has(record.attempts)) {
+				await reportDataverseFailure(env, result, name.slice(RETRY_KEY_PREFIX.length));
+			} else {
+				console.error('enquiry_dataverse_failed', result.status, result.detail);
+			}
 		}
 		cursor = page.list_complete ? undefined : page.cursor;
 	} while (cursor);
@@ -289,34 +302,66 @@ async function retryPendingEnquiries(env) {
 /* Alerting                                                                   */
 /* -------------------------------------------------------------------------- */
 
-async function reportDataverseFailure(env, created, journeyKey) {
+async function reportDataverseFailure(env, created, enquiryId) {
+	// The full detail (Dataverse's error text can quote form fields) goes to the
+	// Worker log only. The alert carries the enquiry ID and nothing else.
 	console.error('enquiry_dataverse_failed', created.status, created.detail);
-	await sendAlert(
-		env,
-		`enquiry_dataverse_failed: journey=${journeyKey} status=${created.status} detail=${String(created.detail).slice(0, 300)}`,
-	);
+	await reportEvent(env, 'enquiry_dataverse_failed', enquiryId, created.status);
 }
 
 /**
- * Posts a short JSON message to ALERT_WEBHOOK_URL (a Slack/Teams incoming
- * webhook or any endpoint that accepts `{ text }`), so a Dataverse outage is
- * noticed from somewhere other than a customer calling in. Not configured is
- * not an error — the line is still in the Worker log either way — and a
- * failure sending the alert itself must never fail the enquiry. See
- * docs/lead-forms.md for how to point this at a webhook.
+ * Sends the alert for a failed or not-configured enquiry. The payload is
+ * exactly { event, enquiryId, at, httpStatus }. Do not add name, email, phone,
+ * company, message, journey or Dataverse error text: the receiving task
+ * system keeps it. enquiryId is the ENQUIRY_RETRY_KV key without its
+ * `enquiry:` prefix (a random UUID, so it identifies nobody).
  */
-async function sendAlert(env, message) {
+async function reportEvent(env, event, enquiryId, httpStatus) {
+	await sendAlert(env, { event, enquiryId, at: new Date().toISOString(), httpStatus: Number(httpStatus) || 0 });
+}
+
+/**
+ * POSTs the alert to ALERT_WEBHOOK_URL, the fire URL of the Paperclip routine
+ * "x4-website enquiry failed", signed the way Paperclip checks it: hex
+ * HMAC-SHA256 of `${unixSeconds}.${rawBody}` with ALERT_WEBHOOK_SECRET, sent as
+ * X-Paperclip-Signature and X-Paperclip-Timestamp.
+ *
+ * Not configured is not an error (the line is still in the Worker log), and a
+ * failure sending the alert itself must never fail the enquiry: this function
+ * never throws. See docs/lead-forms.md.
+ */
+async function sendAlert(env, payload) {
 	const url = str(env.ALERT_WEBHOOK_URL);
-	if (!url) return;
+	const secret = str(env.ALERT_WEBHOOK_SECRET);
+	if (!url || !secret) {
+		console.error('enquiry_alert_not_configured');
+		return;
+	}
 	try {
-		await fetch(url, {
+		const body = JSON.stringify(payload);
+		const timestamp = String(Math.floor(Date.now() / 1000));
+		const headers = {
+			'Content-Type': 'application/json',
+			'X-Paperclip-Timestamp': timestamp,
+			'X-Paperclip-Signature': await hmacSha256Hex(secret, `${timestamp}.${body}`),
+		};
+		const res = await fetch(url, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ text: message }),
+			headers,
+			body,
+			redirect: 'manual', // a redirect is a failure, not a page to follow
+			signal: AbortSignal.timeout(5000),
 		});
+		if (!res.ok) console.error('enquiry_alert_failed', res.status);
 	} catch (err) {
 		console.error('enquiry_alert_failed', String(err && err.message ? err.message : err));
 	}
+}
+
+async function hmacSha256Hex(secret, message) {
+	const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+	const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+	return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /* -------------------------------------------------------------------------- */

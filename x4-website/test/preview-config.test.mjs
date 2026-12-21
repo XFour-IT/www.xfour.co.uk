@@ -46,7 +46,7 @@ const config = parseJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.
 const preview = config.previews;
 
 const PRODUCTION_ONLY_VARS = ['DATAVERSE_URL', 'ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID', 'LEAD_SOURCE_DYNAMICS', 'LEAD_SOURCE_MANAGED_IT'];
-const SECRET_NAMES = ['ENTRA_CLIENT_SECRET', 'TURNSTILE_SECRET_KEY', 'ALERT_WEBHOOK_URL'];
+const SECRET_NAMES = ['ENTRA_CLIENT_SECRET', 'TURNSTILE_SECRET_KEY', 'ALERT_WEBHOOK_URL', 'ALERT_WEBHOOK_SECRET'];
 // The shared "Cloudflare Workers Preview URLs" Access application (not secret).
 const ACCESS_TEAM_DOMAIN = 'xfour.cloudflareaccess.com';
 const ACCESS_AUD = '931b55c9a0d7f061bd0baec21b4c585211e5bb293af7c2eac07fdca1ee26404f'; // gitleaks:allow (Access AUD tag, not a secret)

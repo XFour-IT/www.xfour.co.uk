@@ -463,7 +463,7 @@ the enquiry log lines sit next to form data, so the console lines
 (`enquiry_lead_created`, `enquiry_dataverse_failed`, and the rest) are no longer
 kept. To find a lost enquiry, look in the `ENQUIRY_RETRY_KV` namespace: a
 submission whose Lead was not created stays there until a retry creates it.
-A failed create also posts to `ALERT_WEBHOOK_URL` when that secret is set.
+A failed create also sends a signed alert to a Paperclip routine (see "Alerting on a stuck enquiry").
 
 ---
 
@@ -488,29 +488,71 @@ dropped from `ENQUIRY_RETRY_KV` on a failure, only on success. If
 nothing that tick rather than spending calls against a tenant that is not set
 up yet — same reasoning as the endpoint's own 503.
 
-### Alerting on a stuck enquiry
+### Alerting on a stuck enquiry (XFO-3183)
 
-`enquiry_dataverse_failed` is only a console line, and Workers Logs are off, so
-nothing keeps it; the alert is how a person hears about a failed create. Set the
-`ALERT_WEBHOOK_URL` secret to a Slack or Microsoft Teams incoming webhook URL
-(either is free and already in use at XFour) and the Worker posts
-`{ "text": "enquiry_dataverse_failed: ..." }` to it on every failed create,
-inline or retried:
+Workers Logs are off, so the alert is how a person finds out. When an enquiry
+does not become a Lead, the Worker sends one signed call to the Paperclip
+routine **"x4-website enquiry failed"** (webhook trigger, no schedule). The
+routine opens a task for Wren, who replays the enquiry from KV (or fixes the
+Dataverse cause) and opens a task for Julia – Growth Lead with the enquiry ID.
 
-```bash
-cd x4-website
-npx wrangler secret put ALERT_WEBHOOK_URL
+The body is exactly this, and nothing else:
+
+```json
+{ "event": "enquiry_dataverse_failed", "enquiryId": "<uuid>", "at": "<ISO time>", "httpStatus": 500 }
 ```
 
-It is a secret, not a `vars` entry, because anyone holding the URL can post to
-that channel. Leaving it unset is safe — the Worker only writes the console line
-(not kept, see above) — so the retry and the KV write-ahead work whether or not this is set
-up; this one step is the only thing standing between "a customer tells us" and
-"we already knew".
+| Event | When | `enquiryId` | `httpStatus` |
+| --- | --- | --- | --- |
+| `enquiry_dataverse_failed` | The Dataverse create failed inline, and again on the 6th, 36th and 144th retry (about 1 hour, 6 hours, 1 day; every failure is in the Worker log). | The KV key without `enquiry:` | Dataverse's status, `0` = no answer |
+| `enquiry_not_configured` | A valid enquiry arrived while a Dataverse setting is blank. | A fresh UUID that names the alert only | `503` |
 
-A failed alert post (the webhook URL is wrong, or unreachable) is itself only
-logged (`enquiry_alert_failed`) and never turns a reported Dataverse failure
-into a 500 for the visitor.
+The alert never holds the visitor's name, email, phone, company, message or
+journey, and never Dataverse's error text (that can quote form fields). The full
+error is only in the Worker log. `reportEvent` in `src/index.js` builds the
+body; keep form data out of it. The enquiry ID is a random UUID and identifies
+nobody.
+
+Worker secrets (set in Cloudflare, never in git; check by name with
+`npx wrangler secret list --name x4-website`):
+
+| Secret | What it is |
+| --- | --- |
+| `ALERT_WEBHOOK_URL` | The fire URL of the routine's webhook trigger. |
+| `ALERT_WEBHOOK_SECRET` | The trigger's signing secret. |
+
+Signing: hex HMAC-SHA256 of `<unix seconds>.<raw body>` with
+`ALERT_WEBHOOK_SECRET`, sent as `X-Paperclip-Signature` and
+`X-Paperclip-Timestamp`. Paperclip refuses a timestamp older than 300 seconds.
+To rotate: `POST /api/routine-triggers/<id>/rotate-secret` and pipe the new URL
+and secret straight into `wrangler secret put` (never print them).
+
+With either `ALERT_WEBHOOK_URL` or `ALERT_WEBHOOK_SECRET` missing the Worker
+only logs `enquiry_alert_not_configured`; the retry and the KV write-ahead work
+either way. A failed alert call (unreachable, an error status, an Access
+redirect, or no answer in 5 seconds) is only logged (`enquiry_alert_failed`)
+and never turns a reported failure into a 500 for the visitor.
+
+### Finding a lost enquiry without logs
+
+1. **`enquiry_dataverse_failed`:** the enquiry is safe in `ENQUIRY_RETRY_KV`
+   under `enquiry:<enquiryId>`, and the cron retries it every 10 minutes
+   until a Lead exists. Read it with
+   `npx wrangler kv key get --namespace-id <id> "enquiry:<enquiryId>"` (the id is
+   in `wrangler.jsonc`); the record holds the journey, the Lead body and the
+   retry count. Handle it as customer data: do not paste it into a task or chat.
+   List what is waiting with
+   `npx wrangler kv key list --namespace-id <id> --prefix enquiry:`. If the Lead
+   appears on its own the routine task can be closed. A second alert for the
+   same `enquiryId` means the retry still fails.
+2. **`enquiry_not_configured`:** nothing is stored. The visitor saw an error
+   and the enquiry is **not recoverable** from the Worker. Fix the blank setting
+   (the Worker log line `enquiry_not_configured` names it); the alert time shows
+   how long the form was down. Ask the Engineering Lead whether to contact
+   visitors from that window.
+3. **Routine runs:** the runs of "x4-website enquiry failed" (Paperclip,
+   Routines) list every alert with its `triggerPayload`, so a missed alert can
+   be found there.
 
 ---
 
