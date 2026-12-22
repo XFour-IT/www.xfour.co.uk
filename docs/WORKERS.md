@@ -58,13 +58,13 @@ npx wrangler@4 preview --name my-branch    # create or update a Preview
 npx wrangler@4 preview delete --name my-branch
 ```
 
-CI does this for you on each same-repo PR (`.github/workflows/worker-preview.yml`,
-never for a fork PR): it runs `worker:check`, sets the Previews Base secrets named
-in `secrets.preview` from the GitHub `preview` environment, uploads the Preview,
-runs the smoke test and posts the URL on the PR. When the PR closes it deletes
-the Preview. When a PR merges to `main`, `worker-deploy.yml` runs `wrangler deploy`,
-then `worker:verify` and `worker:verify --previews`. Both need `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` in the GitHub `preview` and `production` environments.
+Cloudflare Workers Builds does this for you (XFO-4528): every push to a branch other
+than `main` builds a Preview (`npm ci && npm run build`, then `npx wrangler preview`) and the
+Cloudflare GitHub app comments its URL on the PR. The Preview is deleted with the branch.
+When a PR merges to `main`, the production trigger runs `npm ci` and `npx wrangler deploy`.
+The Previews Base secrets named in `secrets.preview` are set once with
+`npx wrangler preview base-config secret put NAME` (test or sandbox keys only). `worker:verify`
+and `worker:verify --previews` run by hand with a token you hold (Workers Scripts Read).
 
 ### The `previews` block, and what `worker:check` holds on it
 
@@ -217,7 +217,7 @@ So for a **new** Worker:
    safe.
 2. The first merge to `main` runs `wrangler deploy`. It creates the production
    Worker, its custom domain and the preview-only host.
-3. From then on every PR Preview gets `pr-<n>.<worker>-previews.xfour.co.uk`,
+3. From then on every branch Preview gets `<branch>.<worker>-previews.xfour.co.uk`,
    and the smoke test must pass: 200 with the Access service token, 302
    without. If the production Worker exists and the URL is still missing, the
    job **fails**.

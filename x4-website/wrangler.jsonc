@@ -27,7 +27,7 @@
 	// attached in the dashboard is removed by the next deploy (XFO-2850).
 	// x4-website-previews.xfour.co.uk is the preview-only domain. It MUST say
 	// `enabled: false, previews_enabled: true`: that keeps it off the live Worker
-	// and serves only Previews (https://pr-<n>.x4-website-previews...). Written
+	// and serves only Previews (https://<branch>.x4-website-previews...). Written
 	// with only `custom_domain`, the deploy of 6df6c8c made it serve production
 	// and gave Previews no URL (XFO-3965). test/preview-config.test.mjs and
 	// `npm run worker:check` fail if these two fields change.
@@ -124,7 +124,7 @@
 	/**
 	 * Previews of this Worker (XFO-2850, XFO-2844). One Worker per app:
 	 * production is this Worker, and a pull request runs as a Preview of it
-	 * (`wrangler preview --name pr-<n>`, run by .github/workflows/worker-preview.yml).
+	 * (`wrangler preview`, built by Cloudflare Workers Builds for every non-main branch; XFO-4528).
 	 * There is no `x4-website-preview` Worker and no `env` block any more.
 	 *
 	 * A Preview does NOT get the production settings. It gets only this block:
@@ -139,7 +139,7 @@
 	 * The static pages come from the top-level `assets` block, as in production.
 	 * A Preview has no `assets` setting of its own.
 	 *
-	 * Address: https://pr-<n>.x4-website-previews.xfour.co.uk, a preview-only
+	 * Address: https://<branch>.x4-website-previews.xfour.co.uk, a preview-only
 	 * custom domain (enabled false, previews_enabled true), listed in
 	 * `routes` above with both settings so each deploy keeps it that way. It is behind Cloudflare Access: XFour staff and the CI token.
 	 * Not a public address: `preview_urls` is false above.
