@@ -399,10 +399,10 @@ preview URL to force reporting on.
 > Worker is gone (one Worker per app). A pull request runs as a Worker Preview
 > of `x4-website`. The README ("Previews") has the rules and the addresses.
 
-Every pull request is tested and then runs as a Preview of `x4-website`
-(`.github/workflows/worker-preview.yml`, `wrangler preview --name pr-<n>`).
-The **Preview** check leaves a comment on the pull request with the address,
-`https://pr-<n>.x4-website-previews.xfour.co.uk`. Sign in with your XFour email,
+Every pull request is tested (`.github/workflows/test.yml`) and runs as a Preview
+of `x4-website`, built by Cloudflare Workers Builds (`wrangler preview`). Cloudflare
+leaves a comment on the pull request with the address,
+`https://<branch>.x4-website-previews.xfour.co.uk`. Sign in with your XFour email,
 then open `/contact-us`.
 
 What is real on it:

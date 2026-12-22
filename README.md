@@ -47,18 +47,19 @@ It runs in the `x4-website` directory. Wrangler runs the Astro build itself
 before it uploads anything — `wrangler.jsonc` sets `build.command` to
 `npm run build` — so the commands above are the whole pipeline.
 
-A pull request is not deployed by Workers Builds. The **Worker Preview**
-GitHub Actions workflow (`.github/workflows/worker-preview.yml`) tests it and
-runs it as a Preview of `x4-website`. So: open a pull request, wait for the
-**Preview** check, follow the URL in the comment, look at the site in a
-browser, then merge. What is on `main` is what is live.
+A pull request is not deployed to production. Workers Builds builds every push
+to a branch other than `main` as a **Preview** of `x4-website` (`npm ci && npm run
+build`, then `npx wrangler preview`; XFO-4528), and the Cloudflare GitHub app
+comments the Preview URL on the pull request. The **Test** GitHub Actions
+workflow (`.github/workflows/test.yml`) runs `npm test`. So: open a pull request,
+wait for the **Test** check and the Cloudflare comment, follow the URL, look at
+the site in a browser, then merge. What is on `main` is what is live.
 
 ### Previews
 
 One Worker per app (XFO-2850, XFO-2844, 9 Dec 2026). There is no
 `x4-website-preview` Worker and no `env` block in `wrangler.jsonc`. A pull
-request runs as a **Worker Preview** of `x4-website`: `wrangler preview --name
-pr-<number>`, with the `previews` block of `wrangler.jsonc` and nothing else.
+request runs as a **Worker Preview** of `x4-website`: `wrangler preview` (name = the branch), with the `previews` block of `wrangler.jsonc` and nothing else.
 Production vars, bindings and secrets are never copied to a Preview. Three
 rules sit behind that, all tested in `test/preview-config.test.mjs`,
 `test/access.test.mjs` and `test/enquiry.test.mjs`:
@@ -72,7 +73,7 @@ rules sit behind that, all tested in `test/preview-config.test.mjs`,
    and no route. A form sent on a Preview answers `503 not_configured` and
    shows "call us instead". It cannot create a Lead.
 2. **A Preview is behind Cloudflare Access.** Its address is
-   `https://pr-<number>.x4-website-previews.xfour.co.uk`, a preview-only custom
+   `https://<branch>.x4-website-previews.xfour.co.uk`, a preview-only custom
    domain (`enabled: false`, `previews_enabled: true`). XFour staff sign in
    with their `@xfour.co.uk` email; CI uses a service token. The Worker checks
    the Access token on `/api/*` as a second layer (`src/access.js`, 403 without
@@ -91,8 +92,9 @@ PR #61). `test/preview-config.test.mjs` fails if either domain is missing.
 The dashboard flags (`enabled: false`, `previews_enabled: true`) are not in the
 file; read them back after the first deploy that carries the route.
 
-Where to find a Preview: the comment the **Preview** check leaves on the pull
-request. It is deleted when the pull request closes.
+Where to find a Preview: the comment Cloudflare leaves on the pull request. The
+address is `https://<branch>.x4-website-previews.xfour.co.uk`. It is deleted when
+the branch is deleted.
 
 Never do these, each one breaks rule 1 or 2:
 
