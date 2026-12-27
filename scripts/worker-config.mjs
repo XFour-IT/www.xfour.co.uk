@@ -197,8 +197,8 @@ const LEGACY_NON_PROD = new Map([
   ],
   // Until each repo moves to a Preview (a repo that copies this check before
   // its move would fail on day one). Each one goes by 2027-01-31.
-  ['skilegs-api-staging', { task: 'XFO-2849', removeBy: '2027-01-31' }],
-  ['x4-website-preview', { task: 'XFO-2850', removeBy: '2027-01-31' }],
+  // skilegs-api-staging was retired 27 Dec 2026 (XFO-2849): the Worker is deleted, so it is off.
+  // x4-website-preview was retired 15 Dec 2026 (XFO-2850): the Worker is deleted, so it is off.
   ['chore-chart-api-dev', { task: 'XFO-2851', removeBy: '2027-01-31' }],
   ['xfour-id-demo-test', { task: 'XFO-2851', removeBy: '2027-01-31' }],
 ]);

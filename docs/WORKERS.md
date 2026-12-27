@@ -236,9 +236,11 @@ migration on a PR has to be applied to it by hand until a Preview job does it.
 
 Old Workers that are still deployed are on `LEGACY_NON_PROD` in
 `scripts/worker-config.mjs` (owner: Kai - Security; each entry has its task
-and when it goes: `xfour-id-test` XFO-2851, by 2027-03-31; `skilegs-api-staging`
-XFO-2849, `x4-website-preview` XFO-2850, `chore-chart-api-dev` and
-`xfour-id-demo-test` XFO-2851, each by 2027-01-31). They keep the rules of a dev or preview Worker, below,
+and when it goes: `xfour-id-test` XFO-2851, by 2027-03-31; `chore-chart-api-dev`
+and `xfour-id-demo-test` XFO-2851, each by 2027-01-31). Retired and off the
+list: `skilegs-api-staging` (27 Dec 2026, XFO-2849) and `x4-website-preview`
+(retired 15 Dec 2026, XFO-2850), so a new Worker by either name fails like any
+other `-staging` or `-preview` name. They keep the rules of a dev or preview Worker, below,
 until they are moved to a Preview of the production Worker. Do not add a name
 to the list to make a check pass.
 
