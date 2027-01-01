@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || !contains(fromJSON('["refs/heads/main","refs/heads/develop"]'), github.ref) }} # XFO-6022: queue main/develop
 
 jobs:
   worker-check:
