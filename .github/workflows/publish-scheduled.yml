@@ -1,10 +1,11 @@
 name: Publish scheduled post
 
-# One-time publish of blog post #5, "Who owns your Dynamics 365 environment?"
-# (PR #63, XFO-3955, publish date 1 Jan 2027). XFO-4182. No LLM: it replaces the
+# One-time publish of blog post #6, "Changing IT provider without downtime"
+# (PR #72, XFO-6013, publish date 15 Jan 2027). Pattern from XFO-4182. No LLM: it replaces the
 # date-gate task and routine that woke two agents just to merge one PR.
 #
-# On 1 Jan 2027 at 09:17 UTC (second slot 12:17 in case GitHub drops the first) the job checks the date and PR #63, squash-merges
+# On 15 Jan 2027 at 09:17 UTC (second slot 12:17 and third 15:17: GitHub dropped
+# the 09:17 run on 1 Jan 2027) the job checks the date and PR #72, squash-merges
 # it, waits for Workers Builds to deploy, then checks the live page, the
 # sitemap and the RSS feed. When all three pass it disables this workflow, so
 # the yearly cron never fires again. Delete this file afterwards.
@@ -19,7 +20,7 @@ name: Publish scheduled post
 
 on:
   schedule:
-    - cron: "17 9,12 1 1 *"
+    - cron: "17 9,12,15 15 1 *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -47,11 +48,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      PR_NUMBER: "63"
-      PUBLISH_FROM: "2027-01-01"
+      PR_NUMBER: "72"
+      PUBLISH_FROM: "2027-01-15"
       SITE: https://www.xfour.co.uk
-      SLUG: who-owns-your-dynamics-365-environment
-      TITLE_PART: Who owns your Dynamics 365 environment
+      SLUG: switching-it-support-provider-without-downtime
+      TITLE_PART: Changing IT provider without downtime
       DRY_RUN: ${{ inputs.dry_run }}
       TEST_ALERT: ${{ inputs.test_alert }}
       WEBHOOK_URL: https://clip.xfour.co.uk/api/routine-triggers/public/ab1deb5d69f2d506189d59de/fire
